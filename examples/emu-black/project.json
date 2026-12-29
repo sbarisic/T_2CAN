@@ -1,0 +1,3 @@
+{
+  "main": "-- Receive only. Match the bus, firmware profile and base ID to your ECU.\nemu.configure(CAN_A, \"v3\", 0x600, 250)\nlocal dashboard = emu.bind(\"rpm\", \"speed\", \"clt\", \"oil_pressure\", \"lambda\", \"battery\")\n\nexports.rpm = function()\n    return emu.read(\"rpm\") or \"stale\"\nend\n\nexports.dashboard = function()\n    local rpm, speed, clt, oil, lambda, battery = dashboard()\n    return string.format(\"rpm=%s km/h=%s clt_C=%s oil_bar=%s lambda=%s volts=%s\",\n        rpm or \"-\", speed or \"-\", clt or \"-\", oil or \"-\", lambda or \"-\", battery or \"-\")\nend"
+}

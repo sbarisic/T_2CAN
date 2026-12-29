@@ -1,0 +1,11 @@
+# Name, Type, SubType, Offset, Size, Flags
+nvs,data,nvs,0x9000,0x6000,
+phy_init,data,phy,0xf000,0x1000,
+ota_0,app,ota_0,0x10000,4M,
+gwcfg,data,nvs,0x410000,128K,
+projects,data,nvs,0x430000,1M,
+otadata,data,ota,0x530000,8K,
+ota_1,app,ota_1,0x540000,4M,
+ota_2,app,ota_2,0x940000,4M,
+identity,data,0x40,0xd40000,16K,
+updates,data,nvs,0xd44000,112K,

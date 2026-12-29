@@ -424,3 +424,20 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# T-2CAN firmware, desktop traces and per-device provisioning
+/build*/
+/sdkconfig
+/sdkconfig.old
+/backups/
+/.local/
+/logs/
+__pycache__/
+*.pyc
+.vscode/
+.DS_Store
+*.pem
+*.key
+identity.bin
+/*.csv
+!/partitions.csv

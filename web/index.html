@@ -1,0 +1,1896 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>T2CAN / Gateway</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231856ce'/%3E%3Cpath d='M4 20h5l4-13 6 18 3-13 3 5h3' fill='none' stroke='white' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light;
+        --bg: #f3f7ff;
+        --panel: #fff;
+        --line: #dbe4f3;
+        --edge: #c7d4e9;
+        --ink: #142747;
+        --muted: #516584;
+        --blue: #1856ce;
+        --tint: #edf4ff;
+        --danger: #b52f38;
+        --mono: "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+        font:
+          14px/1.5 "Segoe UI",
+          system-ui,
+          sans-serif;
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--bg);
+        min-height: 100vh;
+        accent-color: var(--blue);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      ::selection {
+        background: #c5ddff;
+      }
+      header,
+      main {
+        max-width: 1512px;
+        margin: auto;
+        padding: 20px clamp(16px, 4vw, 60px);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-block: 14px;
+        min-height: 68px;
+        background: white;
+        box-shadow: 0 0 0 100vmax white;
+        clip-path: inset(0 -100vmax);
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        font-size: 21px;
+        font-weight: 750;
+        letter-spacing: -0.7px;
+      }
+      .brand em {
+        font-style: normal;
+        color: var(--blue);
+      }
+      .mark {
+        width: 37px;
+        height: 37px;
+        display: grid;
+        place-items: center;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #317bfd, #1644b6);
+        color: white;
+      }
+      .mark svg {
+        width: 28px;
+        height: 28px;
+      }
+      header .wide {
+        padding-left: 15px;
+        border-left: 1px solid var(--line);
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.1px;
+      }
+      #connection {
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 500;
+      }
+      #connection::before,
+      .tag::before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: currentColor;
+        flex: none;
+      }
+      #connection.online {
+        color: #174fb5;
+      }
+      #connection.online::before {
+        box-shadow: 0 0 0 4px #e6efff;
+      }
+      .grow {
+        flex: 1;
+      }
+      .muted,
+      small,
+      p {
+        color: var(--muted);
+      }
+      small {
+        font-size: 12px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0 0 12px;
+      }
+      h1 {
+        font-size: 25px;
+        line-height: 1.24;
+        letter-spacing: -0.7px;
+      }
+      h2,
+      .stat b,
+      .terminal b {
+        font-size: 16px;
+        letter-spacing: -0.25px;
+        font-weight: 650;
+      }
+      .bar h2 {
+        margin: 0;
+      }
+      label {
+        display: block;
+        color: #344968;
+        font-size: 13px;
+        font-weight: 550;
+      }
+      label input:not([type="checkbox"]),
+      label select {
+        display: block;
+        width: 100%;
+        margin-top: 5px;
+        font-weight: 400;
+        font-size: 14px;
+      }
+      input,
+      select,
+      button,
+      textarea {
+        font: inherit;
+        min-width: 0;
+        max-width: 100%;
+        color: var(--ink);
+        background: white;
+        border: 1px solid var(--edge);
+        border-radius: 7px;
+        padding: 8px 11px;
+      }
+      input::placeholder {
+        color: #6b7c97;
+      }
+      input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        padding: 0;
+        vertical-align: -3px;
+        margin: 0 6px 0 0;
+        cursor: pointer;
+      }
+      input[type="file"] {
+        padding: 5px;
+        line-height: 28px;
+        font-size: 13px;
+      }
+      input::file-selector-button {
+        background: var(--tint);
+        border: 0;
+        border-radius: 4px;
+        padding: 6px 10px;
+        margin-right: 10px;
+        color: var(--blue);
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button {
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        box-shadow: 0 1px 2px #163c810a;
+        font-size: 13px;
+        min-height: 36px;
+      }
+      button:enabled:hover,
+      input:hover,
+      select:hover {
+        border-color: #88afea;
+      }
+      button:enabled:hover {
+        color: #154cb4;
+        background: #f1f6ff;
+      }
+      button:disabled {
+        background: #f6f8fc;
+        color: #687995;
+        box-shadow: none;
+        border-color: #e1e8f3;
+        cursor: not-allowed;
+      }
+      button.primary:enabled {
+        color: white;
+        background: var(--blue);
+        border-color: var(--blue);
+        box-shadow: 0 2px 3px #1a53c325;
+      }
+      button.primary:enabled:hover {
+        background: #1046ac;
+        border-color: #1046ac;
+        color: #fff;
+      }
+      button.subtle {
+        background: transparent;
+        box-shadow: none;
+      }
+      button.warn {
+        color: var(--danger);
+        border-color: #eccbd1;
+      }
+      button.warn:enabled:hover {
+        color: #9e2433;
+        background: #fff2f3;
+        border-color: #d9949c;
+      }
+      :focus-visible,
+      input:focus,
+      select:focus {
+        outline: 3px solid #aacaff;
+        outline-offset: 1px;
+        border-color: #3067dc;
+      }
+      input:focus,
+      select:focus {
+        outline-color: #dce9ff;
+      }
+      .box {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        box-shadow:
+          0 2px 6px #19396806,
+          0 1px 2px #19396806;
+        padding: 20px;
+        min-width: 0;
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .row,
+      .workspace {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .workspace {
+        grid-template-columns: 226px minmax(0, 1fr);
+      }
+      #login {
+        width: min(438px, calc(100% - 32px));
+        margin: clamp(34px, 10vh, 120px) auto;
+        padding: clamp(24px, 4vw, 36px);
+        border-radius: 18px;
+        box-shadow:
+          0 24px 60px -22px #1e4a9233,
+          0 4px 12px #16429808;
+      }
+      body:has(#login:not([hidden])) {
+        background:
+          radial-gradient(ellipse at 50% 35%, #fff 0%, #f6faff 52%, transparent 90%),
+          radial-gradient(#bdd5fa 0.75px, transparent 1px) 0 0/19px 19px,
+          #eaf3ff;
+      }
+      #login svg {
+        display: block;
+        width: 48px;
+        height: 48px;
+        padding: 11px;
+        color: var(--blue);
+        background: #eaf2ff;
+        border-radius: 14px;
+        margin-bottom: 20px;
+      }
+      #login p {
+        margin-bottom: 24px;
+        line-height: 1.6;
+      }
+      #login label {
+        margin: 15px 0;
+      }
+      #login input,
+      #login button {
+        height: 44px;
+        width: 100%;
+        font-size: 15px;
+      }
+      #login button {
+        margin-top: 9px;
+      }
+      #loginError:not(:empty) {
+        margin-top: 14px;
+      }
+      main {
+        padding-top: 24px;
+        padding-bottom: 48px;
+      }
+      .box.stat {
+        padding: 16px 19px;
+      }
+      .stat small {
+        display: block;
+        margin-top: 8px;
+        font: 13px/1.55 var(--mono);
+        letter-spacing: -0.18px;
+        overflow-wrap: anywhere;
+      }
+      .stat .icon {
+        color: var(--blue);
+        margin-right: 2px;
+      }
+      .icon {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        vertical-align: -4px;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .tag {
+        color: #1c54b5;
+        background: var(--tint);
+        font-size: 11px;
+        font-weight: 650;
+        letter-spacing: 0.4px;
+        margin-left: auto;
+        border-radius: 5px;
+        padding: 4px 8px;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tag::before {
+        width: 6px;
+        height: 6px;
+      }
+      .tag.live {
+        color: #6436ac;
+        background: #f3edff;
+      }
+      .tag.caution {
+        color: #994506;
+        background: #fff1df;
+      }
+      .tag.off {
+        color: var(--danger);
+        background: #fff0f2;
+      }
+      nav {
+        display: flex;
+        gap: 24px;
+        border-bottom: 1px solid #d2def2;
+        margin: 14px 0 18px;
+        overflow: auto;
+      }
+      nav button,
+      nav button:enabled:hover {
+        background: none;
+        border: 0;
+        border-bottom: 3px solid transparent;
+        border-radius: 0;
+        color: var(--muted);
+        padding: 13px 3px;
+        font-size: 14px;
+        box-shadow: none;
+      }
+      nav button:enabled:hover,
+      nav button.current {
+        color: var(--blue);
+        border-color: var(--blue);
+      }
+      nav button:focus-visible {
+        outline-offset: -3px;
+      }
+      nav svg {
+        margin-right: 8px;
+      }
+      aside.box {
+        padding: 16px;
+      }
+      aside .bar button:not(#new) {
+        flex: 1;
+        padding-inline: 8px;
+      }
+      #new {
+        font-size: 20px;
+        line-height: 1;
+        width: 32px;
+        min-height: 32px;
+        padding: 0;
+        color: var(--blue);
+      }
+      .files {
+        display: grid;
+        gap: 4px;
+        margin-top: 14px;
+      }
+      .files button {
+        display: block;
+        text-align: left;
+        width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        border: none;
+        background: none;
+        box-shadow: none;
+        font: 14px var(--mono);
+        color: #354b6d;
+      }
+      .files svg {
+        margin-right: 8px;
+        width: 16px;
+      }
+      .files button.chosen {
+        background: #e8f1ff;
+        color: #154cb4;
+        font-weight: 700;
+      }
+
+      .line {
+        border-top: 1px solid var(--line);
+        margin: 16px 0;
+      }
+      .space {
+        margin-top: 16px;
+      }
+      .narrow {
+        width: 110px;
+      }
+      code {
+        font: 13px var(--mono);
+      }
+      #filename {
+        font: 600 14px var(--mono);
+        overflow-wrap: anywhere;
+        min-width: 80px;
+      }
+      .editor {
+        padding: 0;
+        overflow: hidden;
+      }
+      .editor > .bar {
+        padding: 12px 16px;
+      }
+      .editor > .bar:last-child {
+        background: #fbfdff;
+      }
+      #dirty.edited {
+        color: #954408;
+      }
+      .source {
+        display: grid;
+        font: 14px var(--mono);
+        grid-template-columns: auto minmax(0, 1fr);
+        border-block: 1px solid var(--line);
+      }
+      .source:focus-within {
+        border-color: #88adf0;
+      }
+      .source .pane,
+      .source .rail {
+        position: relative;
+        overflow: hidden;
+        min-width: 0;
+      }
+      .source .rail {
+        width: var(--rail, 3.8rem);
+        background: #f6f9ff;
+        border-right: 1px solid #e6edf9;
+        text-align: right;
+        user-select: none;
+      }
+      #code,
+      #ink,
+      #numbers {
+        box-sizing: border-box;
+        display: block;
+        margin: 0;
+        border: 0;
+        border-radius: 0;
+        outline: none;
+        font: 14px/23px var(--mono);
+        font-variant-ligatures: none;
+        font-kerning: none;
+        letter-spacing: normal;
+        word-spacing: normal;
+        white-space: pre;
+        tab-size: 2;
+        padding: 14px;
+        max-height: none;
+        text-align: left;
+        overflow-wrap: normal;
+        word-break: normal;
+        direction: ltr;
+      }
+      #numbers,
+      #ink {
+        position: absolute;
+        inset: 0 auto auto 0;
+        pointer-events: none;
+        overflow: visible;
+      }
+      #numbers {
+        width: 100%;
+        text-align: right;
+        color: #62799d;
+        padding-inline: 3px 12px;
+      }
+      #ink {
+        color: #182c51;
+      }
+      #code {
+        position: relative;
+        resize: vertical;
+        min-height: 300px;
+        height: 43vh;
+        width: 100%;
+        background: white;
+        color: var(--ink);
+        overflow: auto;
+      }
+      .source.painted #code {
+        background: transparent;
+        color: transparent;
+        caret-color: #0e244a;
+      }
+      .source.painted #code::selection {
+        color: transparent;
+        background: #87b8ff6b;
+      }
+      #ink .kw {
+        color: #7b30be;
+      }
+      #ink .const {
+        color: #b43a2e;
+      }
+      #ink .api {
+        color: #0a5ec2;
+      }
+      #ink .fn {
+        color: #804419;
+      }
+      #ink .str {
+        color: #a3195b;
+      }
+      #ink .comment {
+        color: #63728b;
+      }
+      #ink .num {
+        color: #006682;
+      }
+      @media (forced-colors: active) {
+        #ink {
+          display: none;
+        }
+        .source.painted #code {
+          color: CanvasText;
+          caret-color: auto;
+          background: Canvas;
+        }
+        .source.painted #code::selection {
+          color: HighlightText;
+          background: Highlight;
+        }
+      }
+      pre {
+        margin: 0;
+        font: 13px/1.65 var(--mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        overflow: auto;
+        max-height: 42vh;
+      }
+      .terminal {
+        margin-top: 16px;
+      }
+      .terminal pre,
+      #stats,
+      #answer:not(:empty) {
+        margin-top: 14px;
+        padding: 14px;
+        background: #f6f9ff;
+        border: 1px solid #e3ebf8;
+        border-radius: 7px;
+        color: #263e65;
+      }
+      .terminal pre {
+        min-height: 90px;
+      }
+      #log:empty::before {
+        content: "Waiting for events…";
+        color: var(--muted);
+      }
+      #notice,
+      #fault {
+        overflow-wrap: anywhere;
+      }
+      #notice:not(:empty),
+      #fault:not(:empty) {
+        color: #194caa;
+        margin: 0 0 14px;
+        padding: 10px 14px;
+        border: 1px solid #cfe0fc;
+        border-radius: 8px;
+        background: #eaf2ff;
+      }
+      #notice.bad:not(:empty),
+      #fault:not(:empty) {
+        color: #a42836;
+        background: #fff2f3;
+        border-color: #f6d1d6;
+      }
+      #loginError {
+        color: var(--danger);
+      }
+      fieldset {
+        border: 0;
+        display: grid;
+        gap: 13px;
+        padding: 0;
+        margin: 0;
+        min-width: 0;
+      }
+      #monitor h2,
+      #settings h2 {
+        margin-bottom: 16px;
+      }
+      #firmwarePanel .row {
+        margin: 10px 0 16px;
+        padding: 14px;
+        background: #f6f9ff;
+        border-radius: 8px;
+      }
+      #firmwarePanel .stat small {
+        margin-top: 0;
+        font:
+          13px "Segoe UI",
+          system-ui,
+          sans-serif;
+      }
+      #firmwarePanel .stat b {
+        overflow-wrap: anywhere;
+        display: block;
+        margin-top: 6px;
+        font: 600 14px var(--mono);
+      }
+      #firmwarePanel .bar h2 {
+        margin-bottom: 0;
+      }
+      #fwProgress {
+        margin: 16px 0 0;
+        width: 100%;
+      }
+      #fwDetail {
+        margin-bottom: 0;
+        color: var(--blue);
+      }
+      #fwDetail:empty {
+        display: none;
+      }
+      @media (max-width: 940px) {
+        header,
+        main {
+          padding: 14px 3vw;
+        }
+        .row,
+        .workspace {
+          gap: 10px;
+        }
+        .box:not(.editor) {
+          padding: 14px;
+        }
+        .workspace {
+          grid-template-columns: 196px minmax(0, 1fr);
+        }
+        .stat .icon {
+          display: none;
+        }
+        aside .bar button:not(#new) {
+          padding-inline: 6px;
+        }
+      }
+      @media (max-width: 820px) {
+        #settings .row,
+        #monitor .row,
+        .workspace {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .wide {
+          display: none;
+        }
+        .files {
+          display: flex;
+          overflow: auto;
+          margin: 8px 0;
+        }
+        .files button {
+          width: auto;
+          flex-shrink: 0;
+        }
+        aside.box {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        aside .line {
+          display: none;
+        }
+        aside .space {
+          margin: 0;
+        }
+        aside .files {
+          order: 3;
+          flex: 1 0 100%;
+          margin: 0;
+        }
+        #version {
+          font-size: 12px;
+        }
+        .editor > .bar {
+          padding: 10px;
+        }
+        .stat b {
+          font-size: 14px;
+        }
+        main > .row {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        main > .row > .stat:last-child {
+          grid-column: 1/-1;
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+        main > .row > .stat:last-child small {
+          margin: 0 0 0 auto;
+        }
+        .terminal pre {
+          font-size: 12px;
+        }
+        nav {
+          gap: 16px;
+        }
+        input:not([type="checkbox"]),
+        select,
+        label input:not([type="checkbox"]),
+        label select,
+        #login input {
+          font-size: 16px;
+        }
+      }
+      .rate::after {
+        content: " / ";
+      }
+      @media (max-width: 560px) {
+        .rate {
+          display: block;
+        }
+        .rate::after {
+          content: "";
+        }
+        header {
+          gap: 8px;
+          min-height: 60px;
+        }
+        #connection {
+          font-size: 12px;
+        }
+        .brand {
+          font-size: 18px;
+        }
+        .mark {
+          width: 31px;
+          height: 31px;
+        }
+        .mark svg {
+          width: 23px;
+        }
+        nav {
+          gap: 6px;
+          justify-content: space-between;
+          margin: 6px 0 12px;
+        }
+        nav button,
+        nav button:enabled:hover {
+          font-size: 13px;
+          padding-inline: 1px;
+        }
+        nav svg {
+          display: none;
+        }
+        button {
+          padding-inline: 9px;
+        }
+        .box.stat {
+          padding: 10px 12px;
+        }
+        .stat .bar {
+          gap: 6px;
+        }
+        .stat small {
+          font-size: 12px;
+        }
+        .stat .tag {
+          font-size: 10px;
+          padding: 3px 5px;
+        }
+        .stat .tag::before {
+          display: none;
+        }
+        aside.box {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        aside .files {
+          grid-column: 1/-1;
+          order: 0;
+        }
+        aside .bar {
+          gap: 4px;
+        }
+        aside .bar button:not(#new) {
+          font-size: 12px;
+          padding-inline: 3px;
+        }
+        aside #version {
+          grid-column: 2;
+          grid-row: 1;
+          text-align: right;
+          line-height: 1.35;
+        }
+        .box.stat small {
+          font-size: 11px;
+        }
+        .editor .bar .grow,
+        .terminal .bar .grow {
+          flex: 1 0 100%;
+        }
+        .terminal .bar {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .terminal .bar .grow {
+          grid-column: 1/-1;
+        }
+        #idFilter {
+          width: 100%;
+        }
+        .editor .bar button {
+          flex: 1;
+          padding-inline: 5px;
+        }
+        #code,
+        #ink,
+        #numbers {
+          font-size: 13px;
+          line-height: 22px;
+          padding: 12px 9px;
+        }
+        #firmwarePanel input {
+          flex: 1 0 100%;
+        }
+        .narrow {
+          width: 90px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="mark"
+        ><svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M2 16h4l3-10 5 13 3-11 2 5h3" /></svg></span
+      ><span class="brand">T2<em>CAN</em></span
+      ><span class="muted wide">Programmable gateway</span><span class="grow"></span
+      ><span id="connection" class="muted">Local device</span
+      ><button hidden id="logout" class="subtle">Sign out</button>
+    </header>
+    <form id="login" class="box">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+        <path
+          d="M6 10h12a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM8 10V7a4 4 0 1 1 8 0v3M12 14v3"
+        />
+      </svg>
+      <h1 id="accountTitle">Gateway access</h1>
+      <p id="accountHelp">Checking setup…</p>
+      <label
+        >Administrator password<input id="pw" autocomplete="current-password" type="password" required
+      /></label>
+      <label id="confirmRow" hidden
+        >Confirm password<input id="again" type="password" autocomplete="new-password"
+      /></label>
+      <button id="accountSubmit" class="primary" disabled>Continue</button>
+      <div id="loginError" role="alert"></div>
+    </form>
+    <main id="console" hidden>
+      <section class="row">
+        <div class="box stat">
+          <div class="bar">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M2 14h5l3-9 4 14 3-9 2 4h3" /></svg
+            ><b>CAN A</b><span id="aTag" class="tag"></span>
+          </div>
+          <small><span class="rate" id="aRate"></span><span id="aInfo"></span></small>
+        </div>
+        <div class="box stat">
+          <div class="bar">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M2 14h5l3-9 4 14 3-9 2 4h3" /></svg
+            ><b>CAN B</b><span id="bTag" class="tag"></span>
+          </div>
+          <small><span class="rate" id="bRate"></span><span id="bInfo"></span></small>
+        </div>
+        <div class="box stat">
+          <div class="bar">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M5 3h9l5 5v13H5Z M14 3v6h5 M9 13l-2 2 2 2 M15 13l2 2-2 2" /></svg
+            ><b>Lua project</b><span id="luaTag" class="tag"></span>
+          </div>
+          <small id="memory"></small>
+        </div>
+      </section>
+      <nav>
+        <button data-tab="project" class="current">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M5 3h9l5 5v13H5Z M14 3v6h5 M9 13l-2 2 2 2 M15 13l2 2-2 2" /></svg
+          >Project</button
+        ><button data-tab="monitor">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M2 14h5l3-9 4 14 3-9 2 4h3" /></svg
+          >CAN &amp; diagnostics</button
+        ><button data-tab="settings">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="M10 3h4l.6 2.3 2 1.1 2.3-.6 2 3.5-1.6 1.8v2l1.6 1.8-2 3.5-2.3-.6-2 1.1L14 21h-4l-.6-2.1-2-1.1-2.3.6-2-3.5 1.6-1.8v-2L3.1 9.3l2-3.5 2.3.6 2-1.1Z M15.2 12a3.2 3.2 0 1 1-6.4 0 3.2 3.2 0 1 1 6.4 0"
+            /></svg
+          >Settings
+        </button>
+      </nav>
+      <div id="fault"></div>
+      <div id="notice" role="status"></div>
+      <section id="project">
+        <div class="workspace">
+          <aside class="box">
+            <div class="bar">
+              <h2 class="grow">Lua files</h2>
+              <button id="new" title="New module">+</button>
+            </div>
+            <div id="files" class="files"></div>
+            <div class="line"></div>
+            <div class="bar">
+              <button id="remove" class="subtle">Remove</button
+              ><button id="reload" class="subtle">Reload</button>
+            </div>
+            <div class="line"></div>
+            <small id="version"></small>
+            <div class="space bar">
+              <button id="download">Export</button><button id="upload">Import</button
+              ><input id="import" type="file" accept=".json" hidden />
+            </div>
+          </aside>
+          <div class="box editor">
+            <div class="bar">
+              <code id="filename" class="grow"></code><button id="check">Check</button
+              ><button id="save">Save draft</button><button id="preview">Preview</button
+              ><button id="activate" class="primary">Activate</button>
+            </div>
+            <div class="source" id="source">
+              <div class="rail" aria-hidden="true"><pre id="numbers"></pre></div>
+              <div class="pane">
+                <pre id="ink" aria-hidden="true"></pre>
+                <textarea
+                  wrap="off"
+                  autocapitalize="off"
+                  id="code"
+                  spellcheck="false"
+                  autocorrect="off"
+                  autocomplete="off"
+                  aria-label="Lua source"
+                ></textarea>
+              </div>
+            </div>
+            <div class="bar">
+              <small id="dirty" class="grow"></small><button id="stop" class="warn">Stop</button
+              ><button id="restart">Restart</button><button id="rollback">Rollback</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="monitor" hidden>
+        <div class="box" style="margin-bottom: 16px">
+          <div class="bar">
+            <h2 class="grow">Wireless CAN</h2>
+            <span class="tag" id="captureState">Ready</span>
+          </div>
+          <p>
+            Stream raw frames directly to a desktop client at
+            <code id="captureURL" style="overflow-wrap: anywhere"></code> or record here. One recorder at a
+            time.
+          </p>
+          <div class="bar">
+            <select id="captureBus" aria-label="Recording bus">
+              <option value="-1">Both buses</option>
+              <option value="0">CAN A</option>
+              <option value="1">CAN B</option>
+            </select>
+            <button id="record" class="primary">Start recording</button>
+            <button id="saveTrace" disabled>Save CSV</button>
+            <small id="captureInfo" role="status"
+              >Browser limit of 100,000 records. Use a desktop client for longer captures.</small
+            >
+          </div>
+        </div>
+        <div class="row">
+          <div class="box">
+            <h2>Raw CAN frame</h2>
+            <fieldset>
+              <label
+                >Bus<select id="txBus">
+                  <option value="0">CAN A</option>
+                  <option value="1">CAN B</option>
+                </select></label
+              ><label>Identifier in hex<input id="txID" placeholder="600" /></label
+              ><label><input id="ext" type="checkbox" /> Extended ID</label
+              ><label>Payload in hex<input id="txData" placeholder="00 00 00 00" /></label
+              ><button id="send">Send once</button>
+            </fieldset>
+          </div>
+          <div class="box">
+            <h2>ISO-TP request</h2>
+            <fieldset>
+              <label
+                >Bus<select id="isoBus">
+                  <option value="0">CAN A</option>
+                  <option value="1">CAN B</option>
+                </select></label
+              ><label>Request ID in hex<input id="req" placeholder="7E0" /></label
+              ><label>Response ID in hex<input id="resp" placeholder="7E8" /></label
+              ><label>Payload in hex<input id="pdu" placeholder="01 0C" /></label
+              ><button id="request">Request</button>
+            </fieldset>
+          </div>
+          <div class="box">
+            <h2>Lua exports</h2>
+            <fieldset>
+              <label>Function<input id="fn" placeholder="rpm" /></label
+              ><label>Argument<input id="arg" /></label><button id="invoke">Call function</button>
+            </fieldset>
+            <pre class="space" id="answer"></pre>
+          </div>
+        </div>
+        <div class="box space">
+          <h2>Device counters</h2>
+          <pre id="stats"></pre>
+        </div>
+      </section>
+      <section id="settings" hidden>
+        <div class="row">
+          <div class="box">
+            <h2>CAN interfaces</h2>
+            <fieldset>
+              <label>CAN A bitrate<select id="rateA"></select></label
+              ><label><input id="listenA" type="checkbox" /> Listen only</label
+              ><label>CAN B bitrate<select id="rateB"></select></label
+              ><label><input id="listenB" type="checkbox" /> Listen only</label
+              ><label><input id="external" type="checkbox" /> External transceiver on GPIO 4 / 5</label
+              ><small>Single-wire CAN requires an external transceiver.</small>
+            </fieldset>
+          </div>
+          <div class="box">
+            <h2>Network and recovery</h2>
+            <fieldset>
+              <label>Network name<input id="ssid" maxlength="32" /></label
+              ><label
+                >Wi-Fi password<input
+                  type="password"
+                  id="wifi"
+                  placeholder="Leave blank to keep"
+                  autocomplete="new-password" /></label
+              ><label
+                >Lua recovery<select id="policy">
+                  <option value="0">Manual</option>
+                  <option value="1">Retry</option>
+                  <option value="2">Rollback</option>
+                </select></label
+              ><label>Retries<input type="number" min="0" max="10" id="retries" /></label
+              ><label>Delay in seconds<input type="number" min="1" max="3600" id="delay" /></label
+              ><button id="apply" class="primary">Save settings and reboot</button>
+            </fieldset>
+          </div>
+          <div class="box">
+            <h2>Administrator</h2>
+            <p>One password grants full access, including CAN transmission.</p>
+            <fieldset>
+              <label>New password<input id="newpw" type="password" autocomplete="new-password" /></label
+              ><label>Repeat password<input id="repeat" type="password" autocomplete="new-password" /></label
+              ><button id="password">Change password</button>
+            </fieldset>
+          </div>
+        </div>
+        <div class="box space" id="firmwarePanel">
+          <div class="bar">
+            <h2 class="grow">Firmware</h2>
+            <button id="refreshBuild">Refresh</button>
+          </div>
+          <div class="row">
+            <div class="stat"><small>Running</small><b id="currentBuild">…</b></div>
+            <div class="stat"><small>Previous</small><b id="previousBuild">…</b></div>
+            <div class="stat"><small>Update status</small><b id="fwResult">…</b></div>
+          </div>
+          <p>Use a trusted H784 application file. Updates pause CAN traffic and restart the gateway.</p>
+          <div class="bar">
+            <input type="file" id="image" class="grow" accept=".bin" aria-label="Firmware .bin" />
+            <button id="installBuild" class="primary" disabled>Install and restart</button>
+            <button id="restoreBuild" disabled>Restore previous</button>
+          </div>
+          <progress hidden id="fwProgress" value="0" max="100"></progress>
+          <p id="fwDetail" role="status"></p>
+        </div>
+      </section>
+      <section class="box terminal">
+        <div class="bar">
+          <b class="grow">Live events</b
+          ><select id="busFilter" aria-label="Bus filter">
+            <option value="-1">Both buses</option>
+            <option value="0">CAN A</option>
+            <option value="1">CAN B</option></select
+          ><input id="idFilter" class="narrow" placeholder="Hex ID" aria-label="ID filter" /><button
+            id="pause"
+          >
+            Pause</button
+          ><button id="clear" class="subtle">Clear</button>
+        </div>
+        <pre id="log"></pre>
+      </section>
+    </main>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      let token = "",
+        files = {},
+        file = "main",
+        rev = 0,
+        dirty = false,
+        state = {},
+        ws,
+        paused = false,
+        lines = [],
+        serial = 0;
+      function note(msg, bad = false) {
+        $("notice").textContent = msg;
+        $("notice").className = bad ? "bad" : "";
+      }
+      function handler(fn) {
+        return async (e) => {
+          e.preventDefault();
+          try {
+            await fn(e);
+          } catch (x) {
+            note(x.message, true);
+            $("loginError").textContent = x.message;
+          }
+        };
+      }
+      function action(id, fn) {
+        $(id).onclick = handler(fn);
+      }
+      async function api(name, body = {}) {
+        const headers = { "Content-Type": "application/json" };
+        if (token) headers.Authorization = "Bearer " + token;
+        const r = await fetch("/api/v1/" + name, { method: "POST", headers, body: JSON.stringify(body) });
+        const x = await r.json();
+        if (!r.ok) {
+          if (r.status === 401 && token) {
+            token = "";
+            ws?.close();
+            $("console").hidden = true;
+            $("login").hidden = false;
+          }
+          throw Error(x.error || name + " failed");
+        }
+        return x;
+      }
+      const fmt = (n) => n.toString(16).toUpperCase();
+      // Color only a read-only mirror. The textarea remains the only source of editable code.
+      const keywords = new Set(
+        "and break do else elseif end for function goto if in local not or repeat return then until while".split(
+          " ",
+        ),
+      );
+      const literals = new Set(["true", "false", "nil", "CAN_A", "CAN_B"]);
+      const libraries = new Set("can signal timer isotp emu exports math string table utf8 _G".split(" "));
+      const luaToken =
+        /--|\[=*\[|['"]|[a-zA-Z_]\w*|0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)(?:[pP][+-]?\d+)?|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\.{2,3}/g;
+      function colorLua(src, target) {
+        const frag = document.createDocumentFragment();
+        let end = 0;
+        luaToken.lastIndex = 0;
+        for (let m; (m = luaToken.exec(src)); ) {
+          let word = m[0],
+            at = m.index,
+            pos = luaToken.lastIndex,
+            kind;
+          if (word === "--" || word[0] === "[") {
+            const comment = word === "--";
+            kind = comment ? "comment" : "str";
+            const open = comment ? /^\[=*\[/.exec(src.slice(pos))?.[0] : word;
+            if (open) {
+              const close = "]" + open.slice(1, -1) + "]";
+              const stop = src.indexOf(close, pos + (comment ? open.length : 0));
+              pos = stop < 0 ? src.length : stop + close.length;
+            } else {
+              pos = src.indexOf("\n", pos);
+              if (pos < 0) pos = src.length;
+            }
+          } else if (word === "'" || word === '"') {
+            kind = "str";
+            while (pos < src.length && src[pos] !== "\n") {
+              const ch = src[pos++];
+              if (ch === word) break;
+              if (ch === "\\" && pos < src.length) {
+                if (src[pos++] === "z") while (pos < src.length && /\s/.test(src[pos])) pos++;
+              }
+            }
+          } else if (word === ".." || word === "...") continue;
+          else if (/^[.\d]/.test(word)) kind = "num";
+          else if (keywords.has(word)) kind = "kw";
+          else if (literals.has(word)) kind = "const";
+          else if (libraries.has(word)) kind = "api";
+          else if (/^\s*\(/.test(src.slice(pos))) kind = "fn";
+          else continue;
+          if (end < at) frag.append(src.slice(end, at));
+          const token = document.createElement("span");
+          token.className = kind;
+          token.textContent = src.slice(at, pos);
+          frag.append(token);
+          luaToken.lastIndex = end = pos;
+        }
+        frag.append(src.slice(end));
+        target.replaceChildren(frag);
+      }
+      const code = $("code"),
+        ink = $("ink"),
+        numbers = $("numbers");
+      function followCode() {
+        ink.style.transform = "translate(" + -code.scrollLeft + "px," + -code.scrollTop + "px)";
+        numbers.style.transform = "translateY(" + -code.scrollTop + "px)";
+      }
+      let lineCount = 0;
+      function paintCode() {
+        const src = code.value;
+        colorLua(src, ink);
+        const count = src.split("\n").length;
+        if (count !== lineCount) {
+          lineCount = count;
+          numbers.textContent = Array.from({ length: count }, (_, i) => i + 1).join("\n");
+          $("source").style.setProperty("--rail", Math.max(3, String(count).length) + 2.5 + "ch");
+        }
+        $("source").classList.add("painted");
+        followCode();
+      }
+      code.addEventListener("scroll", followCode, { passive: true });
+      function dirtyState(v) {
+        $("dirty").classList.toggle("edited", v);
+        dirty = v;
+        $("dirty").textContent = v ? "Local edits · Save to check or preview" : "Saved revision " + rev;
+      }
+      function select(name) {
+        file = name;
+        $("filename").textContent = name + ".lua";
+        code.value = files[name] || "";
+        code.scrollTop = code.scrollLeft = 0;
+        paintCode();
+        $("files").replaceChildren();
+        for (const n of Object.keys(files)) {
+          const b = document.createElement("button");
+          b.append(document.querySelector('[data-tab="project"] svg').cloneNode(true), n + ".lua");
+          b.setAttribute("aria-pressed", String(n === file));
+          b.className = n === file ? "chosen" : "";
+          b.onclick = () => select(n);
+          $("files").append(b);
+        }
+        $("remove").disabled = file === "main";
+      }
+      function edit() {
+        files[file] = code.value;
+        paintCode();
+        dirtyState(true);
+      }
+      $("code").oninput = edit;
+      $("code").onkeydown = (e) => {
+        if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault();
+          e.target.setRangeText("  ", e.target.selectionStart, e.target.selectionEnd, "end");
+          edit();
+        }
+      };
+      async function reload() {
+        const p = await api("project");
+        files = p.files || { main: "" };
+        rev = p.revision;
+        select(Object.hasOwn(files, file) ? file : "main");
+        dirtyState(false);
+      }
+      function display(s) {
+        state = s;
+        let names = ["a", "b"];
+        s.buses.forEach((v, i) => {
+          $(names[i] + "Tag").className = "tag" + (!v.ready ? " off" : v.listen ? "" : " caution");
+          $(names[i] + "Tag").textContent = v.ready ? (v.listen ? "LISTEN ONLY" : "ACTIVE") : "OFFLINE";
+          $(names[i] + "Rate").textContent = v.rate / 1000 + " kbps";
+          $(names[i] + "Info").textContent = "RX " + v.rx + "  TX " + v.tx + "  ERR " + v.errors;
+        });
+        $("luaTag").className = s.running ? "tag live" : "tag off";
+        $("luaTag").textContent = (s.running ? "RUNNING" : "STOPPED") + (s.preview ? " + PREVIEW" : "");
+        $("memory").textContent =
+          Math.round((s.lua_bytes || 0) / 1024) + " KiB Lua  /  " + s.uptime + " s uptime";
+        $("fault").textContent = s.fault ? "Last fault · " + s.fault : "";
+        $("version").textContent =
+          "Revision " + s.revision + " · " + (s.draft < 0 ? "Active files" : "Draft available");
+        $("stats").textContent = JSON.stringify(s, null, 2);
+        if (!recorder) {
+          $("captureState").textContent = s.capture?.streaming ? "Streaming" : "Ready";
+          $("record").disabled = !!s.capture?.streaming;
+        }
+        $("preview").textContent = s.preview ? "End preview" : "Preview";
+        $("restart").disabled = s.active < 0;
+        $("rollback").disabled = s.previous < 0;
+        if (s.revision !== rev)
+          note("Another revision is available. Export your local edits before reloading.", true);
+      }
+      async function refresh() {
+        display(await api("status"));
+      }
+      function fillSettings() {
+        for (let [i, k] of ["A", "B"].entries()) {
+          const rate = $("rate" + k);
+          rate.replaceChildren();
+          for (const n of [1000000, 500000, 250000, 125000, 100000, 50000, 33333, ...(i ? [] : [20000])])
+            rate.add(new Option(n + " bit/s", n));
+          rate.value = state.buses[i].rate;
+          $("listen" + k).checked = state.buses[i].listen;
+        }
+        for (const k of ["policy", "delay", "retries", "ssid"]) $(k).value = state[k];
+        $("external").checked = state.external;
+      }
+      function show(name) {
+        for (const b of document.querySelectorAll("nav button")) {
+          const on = b.dataset.tab === name;
+          b.classList.toggle("current", on);
+          b.setAttribute("aria-pressed", String(on));
+          $(b.dataset.tab).hidden = !on;
+        }
+      }
+      for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.tab);
+      let recorder = null,
+        trace = [],
+        total = 0,
+        missed = 0,
+        gaps = 0;
+      const captureURL = "wss://" + location.host + "/capture";
+      $("captureURL").textContent = captureURL;
+      function captureProgress(reason) {
+        $("captureInfo").textContent = [
+          reason,
+          total.toLocaleString() + " records",
+          missed + " overwritten",
+          gaps + " bus gaps",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+      }
+      function finishTrace(reason) {
+        const sock = recorder;
+        recorder = null;
+        sock?.close();
+        $("record").textContent = "Start recording";
+        $("captureBus").disabled = false;
+        $("saveTrace").disabled = !total;
+        $("captureState").textContent = "Stopped";
+        captureProgress(reason);
+      }
+      action("record", () => {
+        if (recorder) return finishTrace();
+        if (total && !confirm("Replace the previous recording in this tab?")) return;
+        const sock = new WebSocket(captureURL);
+        recorder = sock;
+        trace = [];
+        total = missed = gaps = 0;
+        $("captureState").textContent = "Connecting";
+        $("captureBus").disabled = $("saveTrace").disabled = true;
+        $("record").textContent = "Stop recording";
+        sock.binaryType = "arraybuffer";
+        sock.onopen = () => {
+          if (recorder === sock) sock.send(JSON.stringify({ token, bus: +$("captureBus").value }));
+        };
+        sock.onclose = () => {
+          if (recorder === sock) finishTrace("Disconnected");
+        };
+        sock.onmessage = ({ data }) => {
+          if (recorder !== sock) return;
+          if (typeof data === "string") return finishTrace(data);
+          const v = new DataView(data);
+          if (
+            data.byteLength < 64 ||
+            v.getUint32(0) !== 0x54324331 ||
+            v.getUint16(4, true) !== 64 ||
+            data.byteLength !== 64 + 24 * v.getUint16(6, true)
+          )
+            return finishTrace("Invalid packet");
+          $("captureState").textContent = "Recording";
+          missed += Number(v.getBigUint64(16, true));
+          const n = Math.min(100000 - total, v.getUint16(6, true));
+          if (n) trace.push(v);
+          for (let i = 0; i < n; ++i) if (v.getUint8(79 + i * 24) & 32) gaps++;
+          total += n;
+          if (total === 100000) finishTrace("Recording limit reached");
+          else captureProgress("");
+        };
+      });
+      action("saveTrace", () => {
+        const rows = ["frame_us,bus,kind,id,extended,rtr,dlc,data,seq16,ring_lost_total\r\n"];
+        let remaining = total;
+        for (const v of trace) {
+          for (let off = 64; off < v.byteLength && remaining > 0; off += 24, remaining--) {
+            const flags = v.getUint8(off + 15),
+              dlc = v.getUint8(off + 14);
+            let hex = "";
+            if (!(flags & 4))
+              for (let j = 0; j < dlc; j++)
+                hex += v
+                  .getUint8(off + 16 + j)
+                  .toString(16)
+                  .padStart(2, "0");
+            rows.push(
+              [
+                v.getBigUint64(off, true),
+                "AB"[flags & 1],
+                flags & 32 ? "gap" : flags & 16 ? "failed" : flags & 8 ? "tx" : "rx",
+                "0x" + v.getUint32(off + 8, true).toString(16),
+                +!!(flags & 2),
+                +!!(flags & 4),
+                dlc,
+                hex.toUpperCase(),
+                v.getUint16(off + 12, true),
+                missed,
+              ].join(",") + "\r\n",
+            );
+          }
+        }
+        const a = document.createElement("a");
+        a.download = "t2can-" + Date.now() + ".csv";
+        a.href = URL.createObjectURL(new Blob(rows, { type: "text/csv" }));
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+      function stream() {
+        if (!token) return;
+        const sock = (ws = new WebSocket("wss://" + location.host + "/stream"));
+        const read = () => {
+          if (sock.readyState === 1) {
+            const id = $("idFilter").value.trim();
+            sock.send(JSON.stringify({ token, bus: +$("busFilter").value, id: id ? parseInt(id, 16) : -1 }));
+          }
+        };
+        sock.onopen = () => {
+          $("connection").classList.add("online");
+          $("connection").textContent = "Connected";
+          read();
+        };
+        sock.onmessage = (e) => {
+          let p = JSON.parse(e.data);
+          if (!paused) {
+            if (p.lost) lines.push("Monitor missed " + p.lost + " events");
+            for (const ev of p.events) {
+              const text =
+                ev.bus == null
+                  ? ""
+                  : "AB"[ev.bus] + "  " + fmt(ev.id).padStart(ev.ext ? 8 : 3, "0") + "#" + ev.data;
+              lines.push(
+                (ev.us / 1e6).toFixed(3).padStart(10) +
+                  "  " +
+                  ev.kind.padEnd(12) +
+                  "  " +
+                  text +
+                  " " +
+                  (ev.message || "") +
+                  (ev.command ? "  cmd " + ev.command : ""),
+              );
+            }
+            if (p.events.length || p.lost) {
+              lines = lines.slice(-180);
+              $("log").textContent = lines.join("\n");
+              $("log").scrollTop = $("log").scrollHeight;
+            }
+          }
+          setTimeout(read, paused ? 700 : p.events.length === 80 ? 10 : 220);
+        };
+        sock.onclose = () => {
+          if (ws !== sock || !token) return;
+          $("connection").classList.remove("online");
+          $("connection").textContent = "Reconnecting";
+          setTimeout(stream, 2500);
+        };
+      }
+      let firmwareState,
+        updating = false;
+      function setLoginMode(setup) {
+        $("accountTitle").textContent = setup ? "Create administrator password" : "Gateway sign-in";
+        $("accountHelp").textContent = setup
+          ? "Use 12 to 128 bytes. This password controls the gateway, CAN transmission and firmware updates."
+          : "Use your administrator password.";
+        $("pw").autocomplete = setup ? "new-password" : "current-password";
+        $("pw").minLength = setup ? 1 : 0;
+        $("again").required = setup;
+        $("confirmRow").hidden = !setup;
+        $("accountSubmit").textContent = setup ? "Create password" : "Sign in";
+        $("accountSubmit").disabled = false;
+        $("login").hidden = false;
+      }
+      async function inspectSetup() {
+        try {
+          const res = await fetch("/api/v1/setup", { cache: "no-store" });
+          if (!res.ok) throw Error("Unavailable");
+          const data = await res.json();
+          if (typeof data.setup_required !== "boolean") throw Error("Invalid response");
+          setLoginMode(data.setup_required);
+        } catch {
+          $("accountHelp").textContent = "Gateway unavailable. Retrying…";
+          setTimeout(inspectSetup, 3000);
+        }
+      }
+      inspectSetup();
+      async function readFirmware() {
+        const res = await fetch("/api/v1/firmware", {
+          cache: "no-store",
+          headers: { Authorization: "Bearer " + token },
+        });
+        if (!res.ok) throw Error("Cannot read firmware status. Sign in again.");
+        const s = (firmwareState = await res.json());
+        const describe = (x) => (x ? x.version + " · " + x.build.slice(0, 10) : "None available");
+        $("currentBuild").textContent = describe(s.running);
+        $("previousBuild").textContent = describe(s.previous);
+        $("fwResult").textContent = s.phase === "idle" ? s.last_result.replaceAll("_", " ") : s.phase;
+        $("restoreBuild").disabled = updating || !s.previous || s.phase !== "idle";
+        $("installBuild").disabled = updating || s.phase !== "idle" || !$("image").files.length;
+        return s;
+      }
+      function upload(file) {
+        return new Promise((resolve, reject) => {
+          const x = new XMLHttpRequest();
+          x.open("POST", "/api/v1/firmware");
+          x.setRequestHeader("Authorization", "Bearer " + token);
+          x.setRequestHeader("Content-Type", "application/octet-stream");
+          x.timeout = 190000;
+          x.upload.onprogress = (e) => {
+            const n = Math.floor((100 * e.loaded) / file.size);
+            $("fwProgress").value = n;
+            $("fwDetail").textContent =
+              n === 100 ? "Upload sent. Validating firmware…" : "Sending file · " + n + "%";
+          };
+          x.onerror = x.ontimeout = () =>
+            reject(Error("Connection lost. Check the installed version before retrying."));
+          x.onload = () => {
+            try {
+              const r = JSON.parse(x.responseText);
+              if (x.status === 202) resolve(r);
+              else reject(Error(r.error || "Update rejected"));
+            } catch {
+              reject(Error("Result unknown. Check the installed version before retrying."));
+            }
+          };
+          x.send(file);
+        });
+      }
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      async function changeFirmware(restore) {
+        if (updating) return;
+        const s = await readFirmware(),
+          file = $("image").files[0];
+        if (dirty) throw Error("Save or discard your project edits before restarting.");
+        if (s.phase !== "idle") throw Error("Another operation is in progress.");
+        if (!restore && (!file || !/\.bin$/i.test(file.name) || file.size < 4096 || file.size > s.max_bytes))
+          throw Error("Choose an application .bin up to 4 MiB.");
+        if (restore && !s.previous) throw Error("No earlier firmware available.");
+        if (
+          !confirm(
+            (restore ? "Restore " + s.previous.version : "Install " + file.name) +
+              " and restart? CAN and diagnostics will pause. Park the vehicle and keep power connected.",
+          )
+        )
+          return;
+        if (recorder) finishTrace("Firmware update");
+        updating = true;
+        $("installBuild").disabled = $("restoreBuild").disabled = true;
+        $("fwDetail").textContent = restore ? "Checking previous firmware…" : "Preparing upload…";
+        $("fwProgress").hidden = restore;
+        $("fwProgress").value = 0;
+        try {
+          const result = restore
+            ? await api("firmware/rollback", { build: s.previous.build })
+            : await upload(file);
+          token = "";
+          ws?.close();
+          $("fwDetail").textContent = "Restarting. Waiting for the gateway…";
+          $("connection").textContent = "Restarting";
+          try {
+            sessionStorage.setItem("pendingUpdate", JSON.stringify(result));
+          } catch {}
+          await sleep(3500);
+          for (let i = 0; i < 24; i++) {
+            try {
+              const res = await fetch("/api/v1/setup", {
+                cache: "no-store",
+                signal: AbortSignal.timeout(2500),
+              });
+              if (res.ok) {
+                location.reload();
+                return;
+              }
+            } catch {}
+            await sleep(1500);
+          }
+          $("fwDetail").textContent =
+            "Result unconfirmed. Check the station address or connect to the fallback network at https://192.168.4.1/.";
+        } catch (e) {
+          updating = false;
+          $("fwDetail").textContent = e.message;
+          $("fwProgress").hidden = true;
+          await readFirmware();
+        }
+      }
+      action("installBuild", () => changeFirmware(false));
+      action("restoreBuild", () => changeFirmware(true));
+      $("image").onchange = handler(readFirmware);
+      action("refreshBuild", readFirmware);
+      async function afterLogin() {
+        const s = await readFirmware();
+        let pending;
+        try {
+          pending = JSON.parse(sessionStorage.getItem("pendingUpdate"));
+          sessionStorage.removeItem("pendingUpdate");
+        } catch {}
+        if (pending) {
+          show("settings");
+          const ok =
+            s.operation === pending.operation &&
+            s.running.build === pending.target.build &&
+            s.running.slot === pending.target.slot &&
+            ["installed", "restored"].includes(s.last_result);
+          $("fwDetail").textContent =
+            (ok ? "Running " : "Requested build is not running. Current version ") +
+            s.running.version +
+            " · " +
+            s.last_result;
+          note($("fwDetail").textContent, !ok);
+        }
+      }
+      $("login").onsubmit = handler(async () => {
+        $("loginError").textContent = "";
+        if (!$("confirmRow").hidden) {
+          const password = $("pw").value,
+            confirm = $("again").value;
+          if (password !== confirm) throw Error("Passwords do not match");
+          try {
+            await api("setup", { password, confirm });
+          } catch (e) {
+            if (e.message === "already_claimed") setLoginMode(false);
+            throw e;
+          } finally {
+            $("again").value = "";
+            $("pw").value = "";
+          }
+          setLoginMode(false);
+          $("accountHelp").textContent = "Password saved. Sign in to open the gateway.";
+          $("pw").focus();
+          return;
+        }
+        const x = await api("login", { password: $("pw").value });
+        token = x.token;
+        $("pw").value = "";
+        if (!dirty) await reload();
+        await refresh();
+        fillSettings();
+        $("login").hidden = true;
+        $("console").hidden = false;
+        $("logout").hidden = false;
+        stream();
+        await afterLogin();
+      });
+      let refreshing = false;
+      setInterval(async () => {
+        if (!token || refreshing || updating) return;
+        refreshing = true;
+        try {
+          await refresh();
+        } catch (e) {
+          note("Status unavailable · " + e.message, true);
+        } finally {
+          refreshing = false;
+        }
+      }, 2500);
+      action("logout", async () => {
+        if (dirty && !confirm("Discard local changes?")) return;
+        await api("logout");
+        token = "";
+        location.reload();
+      });
+      action("new", () => {
+        let name = prompt("Module name without .lua");
+        if (!name) return;
+        if (!/^[A-Za-z0-9_]{1,48}$/.test(name) || Object.hasOwn(files, name) || name === "__proto__")
+          throw Error("Choose a unique name using letters, numbers or underscores.");
+        files[name] = "";
+        select(name);
+        dirtyState(true);
+      });
+      action("remove", () => {
+        if (file !== "main" && confirm("Remove " + file + ".lua from draft?")) {
+          delete files[file];
+          select("main");
+          dirtyState(true);
+        }
+      });
+      action("reload", async () => {
+        if (!dirty || confirm("Discard local changes?")) {
+          await reload();
+          note("Reloaded");
+        }
+      });
+      action("download", () => {
+        let a = document.createElement("a");
+        a.download = "t2can-r" + rev + ".json";
+        a.href = URL.createObjectURL(
+          new Blob([JSON.stringify(files, null, 2)], { type: "application/json" }),
+        );
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+      action("upload", () => $("import").click());
+      $("import").onchange = handler(async (e) => {
+        const obj = JSON.parse(await e.target.files[0].text());
+        e.target.value = "";
+        if (typeof obj.main !== "string" || Object.values(obj).some((v) => typeof v !== "string"))
+          throw Error("Expected a JSON project with a main module");
+        if (dirty && !confirm("Replace local edits?")) return;
+        files = obj;
+        select("main");
+        dirtyState(true);
+      });
+      async function save() {
+        const p = await api("save", { revision: rev, files });
+        rev = p.revision;
+        dirtyState(false);
+        note("Draft saved");
+        await refresh();
+      }
+      action("save", save);
+      for (const id of ["check", "preview", "activate", "stop", "restart", "rollback"])
+        action(id, async () => {
+          let op = id === "preview" && state.preview ? "end-preview" : id;
+          if (dirty && ["activate", "check", "preview"].includes(op)) throw Error("Save your draft first.");
+          if (
+            ["stop", "activate", "rollback", "restart"].includes(op) &&
+            !confirm(op + " the project? This can change live CAN output.")
+          )
+            return;
+          let p = await api(op, { revision: rev });
+          rev = p.revision;
+          if (!dirty && ["activate", "rollback", "restart"].includes(op)) await reload();
+          if (!dirty) dirtyState(false);
+          note(
+            op === "check"
+              ? "Syntax OK"
+              : op === "preview"
+                ? "Preview active · Simulated sends only"
+                : op + " completed",
+          );
+          await refresh();
+        });
+      function identifier(id) {
+        const v = $(id).value.trim();
+        if (!/^(0x)?[0-9a-f]{1,8}$/i.test(v)) throw Error("Enter a CAN identifier in hex");
+        return parseInt(v, 16);
+      }
+      const payload = (id) => $(id).value.replace(/\s+/g, "");
+      action("send", async () => {
+        const id = identifier("txID"),
+          x = await api("send", {
+            bus: +$("txBus").value,
+            id,
+            ext: $("ext").checked || id > 2047,
+            data: payload("txData"),
+          });
+        note("Command " + x.command + " queued. Check live events for completion.");
+      });
+      action("request", async () => {
+        let q = await api("request", {
+          bus: +$("isoBus").value,
+          id: identifier("req"),
+          rx: identifier("resp"),
+          data: payload("pdu"),
+        });
+        for (let i = 0; i < 12; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          try {
+            let x = await api("result", q);
+            note(x.error || "Reply · " + x.data, !!x.error);
+            return;
+          } catch (e) {
+            if (e.message !== "pending or unknown") throw e;
+          }
+        }
+        note("No result yet for command " + q.command);
+      });
+      action("invoke", async () => {
+        $("answer").textContent = await api("invoke", { name: $("fn").value, arg: $("arg").value });
+      });
+      action("pause", () => {
+        paused = !paused;
+        $("pause").textContent = paused ? "Resume" : "Pause";
+      });
+      action("clear", () => {
+        lines = [];
+        $("log").textContent = "";
+      });
+      action("apply", async () => {
+        if (
+          !confirm(
+            "Reboot with these settings? Verify bus rates, termination and wiring before enabling transmission.",
+          )
+        )
+          return;
+        const b = { ssid: $("ssid").value };
+        for (let k of ["rateA", "rateB", "policy", "retries", "delay"]) b[k] = +$(k).value;
+        for (let k of ["listenA", "listenB", "external"]) b[k] = $(k).checked;
+        if ($("wifi").value) b.pass = $("wifi").value;
+        await api("settings", b);
+        $("wifi").value = "";
+        token = "";
+        ws.close();
+        note("Rebooting. Reconnect at the station address or https://192.168.4.1/");
+        $("connection").textContent = "Rebooting";
+      });
+      action("password", async () => {
+        if ($("newpw").value !== $("repeat").value) throw Error("Passwords do not match");
+        await api("password", { password: $("newpw").value });
+        token = "";
+        location.reload();
+      });
+      window.onbeforeunload = (e) => {
+        if (dirty) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      };
+    </script>
+  </body>
+</html>

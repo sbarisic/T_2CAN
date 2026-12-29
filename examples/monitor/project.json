@@ -1,0 +1,3 @@
+{
+  "main": "-- Passive at any bitrate. Only report fresh samples.\nlocal engine = can.watch(CAN_A, 0x600)\ncan.on_gap(function(bus, count)\n    print(\"Receive gap on bus \" .. bus .. \" (\" .. count .. \")\")\nend)\nexports.rpm = function()\n    local f = can.latest(engine)\n    if not f or f.dlc ~= 8 or f.age_ms >= 250 then return \"stale\" end\n    local rpm = string.unpack(\"<I2\", f.data)\n    return rpm\nend"
+}

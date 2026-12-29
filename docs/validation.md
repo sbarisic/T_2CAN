@@ -1,0 +1,116 @@
+# H784 bench report
+
+**Scope** — development firmware on one isolated ESP32-S3 H784. No vehicle, ECU, dashboard, separate CAN peer or single-wire interface participated.
+
+## H784.1-2.3.0 wireless CAN
+
+**Installed release** — `build/t2can.bin`, 1,194,096 bytes. SHA-256 `D5FF90907B99A20C50FC4EE792EAD6EFD261E364C05FF084C5FD12A46E5A8193`. Build ID begins `23DC809DAA`.
+
+The isolated board installed v2.3.0 over pinned HTTPS. After reboot, authentication, web assets, configuration, running revision 14 and all retained project hashes matched the pre-update checks. Both controllers remained ready and listen-only at 500 kbit/s. Firmware 2.2.0 remained available for rollback.
+
+- [Device acceptance](../tests/wireless.py) used certificate-pinned HTTPS and WSS. The board pushed binary heartbeats, served the JSON monitor concurrently, accepted same-boot cursor resume, reported a bus and ID filter and closed the stream after logout. Invalid authentication, invalid filters and a different boot ID were rejected. The .NET client also received heartbeats on this board. No CAN peers were present.
+- The C++ host suite replayed one million synthetic records and verified a known binary encoding, ring wrap, loss accounting, filtering and gap markers. Chromium tested recording and CSV download with a synthetic packet.
+- The .NET 10 recorder passed its parser test and a separate loopback TLS simulation. A forced disconnect after 160 records resumed at the expected cursor and produced 162 CSV records in total with three reported overwrites. Actual bus throughput and inter-channel timing remain unverified.
+
+See the [protocol and client guide](wireless.md) for recording limits and counter meanings.
+
+## H784.1-2.2.0 native EMU Black input
+
+**Previous release** — `build/t2can.bin`, 1,184,688 bytes. SHA-256 `CAAF9D4AD1F6455A41CB73196288F9F7665C7F25E7856081A54BF1BF046A91F3`. Build ID begins `A9A9560EA2`.
+
+The isolated H784 installed the new build over pinned HTTPS in slot 2. The 2.1.0 image remained available for rollback. Login, served web UI, the active, draft and previous project digests, revision 14, Wi-Fi settings and both 500 kbit/s listen-only buses were verified after reboot. The saved projects were left untouched.
+
+Host tests exercised [EMU Black input](emu-black.md) with synthetic vectors for all eight IDs, both position mappings and both published layouts for the last frame. Checks included a relocated base, rejected frames, independent expiration, source timestamps, gaps, runtime isolation and the passive example. A burst of 80,000 synthetic frames with the decoder enabled and no raw subscription produced zero queued Lua events and zero drops. The Chromium editor regression passed. Actual ECU traffic, variant selection and ESP32 CPU savings remain unmeasured.
+
+## H784.1-2.1.0 light interface and Lua highlighting
+
+**Previous release** — `build/t2can.bin`, 1,180,448 bytes. SHA-256 `532A9784BB183893CB1A9CD18FF73C3C36D776472114CEE4D05C78FB5E2C7B3B`. Build ID begins `72A0D72957`.
+
+The isolated H784 accepted an authenticated update over certificate-pinned HTTPS. After reboot, slot 1 reported the new build and slot 0 retained 2.0.0 for rollback. The same password worked, the project at revision 14 resumed, and digests for the active, draft and previous projects matched. Both buses remained in listen-only mode at 500 kbit/s. The served HTML matched the local file. A Node DOM harness loaded the board's editor, signed in, checked WSS, switched views and verified that highlighted text matched the loaded Lua source.
+
+[Browser tests](../tests/editor.cjs) used a simulated gateway and headless Chromium at six viewport widths from 320 to 1,380 pixels. They covered first access, navigation, module changes, Lua token colors, escaping, scrolling, undo, indentation and preservation of the source sent to Save draft. To repeat from the repository root with Node.js installed, run the following in PowerShell.
+
+```powershell
+npm.cmd install --prefix .local --no-save playwright@1.56.1
+$env:NODE_PATH = "$PWD\.local\node_modules"
+$env:PLAYWRIGHT_BROWSERS_PATH = "$PWD\.local\test-browser"
+.\.local\node_modules\.bin\playwright.cmd install chromium --only-shell
+node tests/editor.cjs
+```
+
+## H784.1-2.0.0 web setup and updates
+
+**Previous release file** — `build/t2can.bin`, 1,161,856 bytes. SHA-256 `8B0190E88899A6F0822391371CBFB47F4E5527E6C2244BA26C2DE69664A3AAF9`. Build ID begins `CAB0FD99B5`. The app and private board identity are separate. A fresh build can have a different hash.
+
+Before migration, the complete 16 MiB flash backup was verified against the device. This backup includes the old configuration and secrets. Keep it private and use it only with its original board.
+
+| Acceptance check | Observed on the isolated board |
+| --- | --- |
+| Upgrade | Installed a rollback-enabled bootloader and three application slots. The original TLS fingerprint and station connection survived. Verified the complete original project partition, board identity and installed release against flash by digest. |
+| First access | Old login blocked. Duplicate claim rejected. Two simultaneous attempts on a disposable fresh store produced one winner. The real editor under a Node DOM harness rejected mismatched entries, submitted a matching pair and signed in over pinned HTTPS. |
+| Independent identity | The same release booted against a second device identity and a separate temporary storage layout on this H784. The original certificate pin failed against the second identity. Missing test configuration resulted in USB recovery with CAN disabled. |
+| Client access | Tested authentication, WSS, firmware status, invalid administration requests, stale rollback target, bad MIME type, malformed, truncated and corrupt uploads. A disconnect at 32 KiB preserved the active and previous builds. Concurrent rollback and CAN requests were rejected. |
+| Installation | The editor and a pinned Python client exercised uploads and manual restore in both directions. Verified installed slot and build after reboot. The browser code ran in a DOM harness with Node HTTPS and WebSocket transport. Visual rendering and native browser reconnection remain unverified. |
+| Automatic recovery | Test-only images deliberately restarted before confirmation, both after initial installation and during a manual restore. Each returned to the last working build. These tests used resets, not physical power cuts. |
+| Saved state | Verified revision 14, monitor, Corsa draft and previous project against their original contents. A deliberately stopped test project stayed stopped after an OTA cycle. The test stores and credentials were disposable. |
+
+See `logs/configured.log`, `logs/rotation.log`, `logs/faults.log`, `logs/client-restore.log`, `logs/identity-test.log`, `logs/claim-ui.log`, `logs/update-test.log`, `logs/stopped.log`, `logs/match-pre-handoff.log` and `logs/handoff-boot.log` on the commissioning PC. The earlier bring-up results below are retained for context.
+
+## Original single-application board evidence
+
+| Check | Result |
+| --- | --- |
+| Original flash | 16,777,216 bytes backed up before installation. Matched ESP flash digest. |
+| Controller probes | Separate isolated test build. MCP2515 internal loopback and TWAI self reception both passed standard and extended frames. |
+| Original gateway application | ESP-IDF v6.0.2. Bench probes excluded. esptool verified the application write. Local image SHA-256 `F91B1B826C8C5EAF8DD5D1AC73633D3C87200A27D9FF09F259072A26CA2C6132`. A rebuild may have a different timestamp or device identity. |
+| Network | USB commissioning, fallback AP startup logged, station DHCP, pinned HTTPS and authenticated WSS tested. Reconnected after two settings reboots. No client association to the fallback AP was tested. |
+| Editor | Editor bytes matched the local file. A JavaScript DOM client exercised login, project modules, settings display, syntax check, preview start/stop and tab navigation against the device. Visual phone and laptop checks remain open. |
+| Project controls | During bring-up the board rejected a stale save and an invalid activation, contained an infinite loop in preview, recorded proposed frames without TX, switched projects and rolled back twice. The final firmware loaded the monitor and retained its Corsa draft after restart. |
+| Final guard checks | Rejected unauthenticated access, then accepted login. Rejected raw send, physical request and functional request on listen-only buses. Logout invalidated the token. No bus traffic was present. |
+| Mixed bitrates | Both controllers reported ready in listen-only mode with A at 500000 and B at 33333. Restored both to 500000 and verified revision 14 running, no preview, both TX counters zero. No bit timing measurement. |
+| Resource snapshot | With HTTPS and WSS connected at idle on the final build, minimum free CAN worker stack 5,220 bytes and Lua worker stack 18,048 bytes. Minimum total free heap reported 8,113,084 bytes including external memory. |
+
+Private evidence on the commissioning PC is under `logs` and `backups`. See `bench.log`, `build.log`, `flash.log`, `boot.log`, `device.log`, `release.log`, `rate.log` and `backups/aligned.log`. They are excluded from Git along with the binary and credentials.
+
+## Reproduce software tests
+
+```powershell
+# CMake and Visual Studio 2022 C++ tools
+pwsh -NoProfile -File tools/test.ps1
+# Python with websocket-client 1.9.0, device certificate in .local
+python tests/device.py <station-address>
+python tests/updates.py <station-address>
+# Isolated test boards only. Intentionally suspend service and abort uploads.
+python tests/updates.py <station-address> --interrupt build/t2can.bin
+```
+
+The Python checks prompt for the administrator password on a claimed board. Use only on an isolated board in listen-only mode with no preview in progress. `device.py` requests a syntax check, which ends a running preview. The optional `--exercise` mode writes projects and is intended only for a freshly initialized project store. Separate controller probes require an explicit CMake `T2CAN_BENCH=ON` build and may drive the wires at boot. Never use that build on a connected network. The standard build script forces the option off.
+
+The host suite passed. It covers matching, ordered subscriptions versus cache replacement, software overflow, stale source suppression, optional fallback, gap recovery, code and memory limits, bad modules, reverse routing, the 3,000 RPM dashboard vector, an OBD RPM reply, ISO-TP transfers of 1, 7, 8, 22, 126 and 1,024 bytes, bad sequence and timeout handling. Preview and active VMs received **1,200,000 frames each** over 600 simulated seconds at 2,000 frames/s. The run asserted zero Lua drops and missed periods, 1,199,999 intentional cache replacements per VM, 30,000 scheduled outputs and 30,000 preview records. Peak active Lua allocation was 31,824 bytes. This uses synthetic timestamps on a PC. It does not measure SPI service rate or ESP32 timing.
+
+## Remaining qualification
+
+1. Use independently instrumented, correctly terminated test networks. Verify oscillator, physical rates, standard and extended TX/RX, ACK failures, bus-off recovery and command completion against a second node. Confirm the proposed external pins, electrical levels and SWCAN transceiver before using a dashboard.
+2. Run 2,000 numbered frames/s at 500 kbit/s for 10 real minutes with traffic on the other bus, Lua, preview, diagnostics and a slow client. Compare captures with sequence numbers and drops. Measure end-to-end delay, output jitter, queue peak, minimum stack and heap, client losses and transport deadlines. Require no unexplained loss, overruns or missed diagnostic deadlines at target. Then overload and check recovery.
+3. Interrupt physical power during firmware updates, confirmation, draft writes, activation and rollback. Verify the last complete project survives. Validate bounded retry, failed rollback and manual stop across hard resets. Check automotive supply protection and cranking behavior separately.
+4. Verify station loss, fallback association and recovery with a Wi-Fi client. Exercise the editor on a phone and laptop. Confirm error and stale-value behavior against the actual EMU configuration and passive vehicle captures before enabling any output.
+
+## Restore the original image
+
+Restoring an entire flash backup overwrites all later firmware, credentials, settings and Lua projects. Export edits first. Use the original board on an isolated bench with stable power. Compare the USB MAC and backup digest with the values recorded **before** migration. Keep this recovery record private.
+
+```powershell
+$port = Read-Host "Verified USB port"
+$backup = Read-Host "Original full flash backup path"
+$expectedMac = Read-Host "Original board MAC (six colon-separated bytes)"
+$expectedHash = Read-Host "Original SHA-256 digest"
+
+if ($expectedMac -notmatch '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') { throw 'Invalid MAC' }
+if ((Get-Item -LiteralPath $backup -ErrorAction Stop).Length -ne 16MB) { throw 'Unexpected backup size' }
+if ((Get-FileHash -LiteralPath $backup -ErrorAction Stop).Hash -ne $expectedHash) { throw 'Backup mismatch' }
+$probe = python -m esptool --chip esp32s3 --port $port read-mac
+if ($LASTEXITCODE -or !($probe -match [regex]::Escape($expectedMac))) { throw 'Device mismatch' }
+python -m esptool --chip esp32s3 --port $port -b 460800 write-flash 0x0 $backup
+```
+
+The restore procedure has not been run on the test board.

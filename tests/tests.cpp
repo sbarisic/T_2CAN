@@ -1,0 +1,463 @@
+#include "gateway.hpp"
+#include "capture.hpp"
+#include <cassert>
+#include <vector>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <cstdio>
+using namespace gw;
+#undef assert
+#define assert(expr)                                                                                         \
+    do {                                                                                                     \
+        if (!(expr)) {                                                                                       \
+            fprintf(stderr, "%d failed %s\n", __LINE__, #expr);                                              \
+            exit(1);                                                                                         \
+        }                                                                                                    \
+    } while (0)
+struct Fake : Port {
+    Time us = 10000;
+    std::vector<Frame> sent, preview;
+    Time now() override { return us; }
+    bool enabled(uint8_t) override { return true; }
+    bool transmit(const Frame &f, Source s) override {
+        assert(s != Source::Preview);
+        sent.push_back(f);
+        return true;
+    }
+    void log(Source, const char *kind, const char *msg, const Frame *f) override {
+        if (!strcmp(kind, "would_send"))
+            preview.push_back(*f);
+        if (!strcmp(kind, "fault"))
+            printf("fault %s\n", msg);
+    }
+};
+std::recursive_mutex m;
+struct Pipe : Sink {
+    std::vector<Frame> frames;
+    std::string received, err;
+    bool output(Frame &f) override {
+        frames.push_back(f);
+        return true;
+    }
+    void diagnostic(Link &, const char *error, int n) override;
+};
+void Pipe::diagnostic(Link &l, const char *e, int n) {
+    if (e)
+        err = e;
+    if (n)
+        received.assign((const char *)l.buf, n);
+}
+static void iso() {
+    for (int bus = 0; bus < 2; bus++) {
+        Pipe a, b;
+        Transport tx(a), rx(b);
+        Key k{0x700, (uint8_t)bus, bool(bus)}, p{0x708, (uint8_t)bus, bool(bus)};
+        auto A = tx.add(p, k, 1), B = rx.add(k, p, 2);
+        assert(A && B && !tx.add(k, p, 3));
+        for (int n : {1, 7, 8, 22, 126, 1024}) {
+            std::string data(n, '#');
+            data.back() = '!';
+            assert(tx.send(*A, (const uint8_t *)data.data(), n, 0, false));
+            for (Time now = 0; now < 600000 && b.received != data; now += 2000) {
+                tx.tick(now);
+                for (auto f : a.frames)
+                    rx.receive(f);
+                a.frames.clear();
+                rx.tick(now);
+                for (auto f : b.frames)
+                    tx.receive(f);
+                b.frames.clear();
+            }
+            assert(b.received == data && a.err.empty() && b.err.empty());
+        }
+        uint8_t d[8]{};
+        assert(tx.send(*A, d, 8, 0, true));
+        tx.tick(0);
+        tx.tick(1000001);
+        assert(!a.err.empty());
+        auto f = a.frames.back();
+        rx.passive = true;
+        rx.receive(f);
+        rx.tick(0);
+        assert(b.frames.empty());
+        f.data[0] = 0x22;
+        rx.receive(f);
+        assert(!b.err.empty());
+    }
+}
+static void runProject() {
+    Fake io;
+    std::ifstream in("examples/corsa/project.json");
+    std::string s((std::istreambuf_iterator<char>(in)), {});
+    auto files = cJSON_Parse(s.c_str());
+    assert(files);
+    Runtime r(io, Source::Active, m), draft(io, Source::Preview, m);
+    assert(r.load(files) && draft.load(files));
+    cJSON_Delete(files);
+    Frame f{{0x600, 0, false}, io.us, 0, 0, 8, {0xb8, 0x0b}};
+    io.us += 20000;
+    r.tick(io.us);
+    assert(io.sent.empty());
+    f.at = io.us;
+    for (auto q : {&r, &draft}) {
+        q->receive(f);
+        assert(q->run(8));
+        q->tick(io.us + 20000);
+    }
+    assert(io.sent.size() == 1 && io.preview.size() == 1);
+    auto g = io.sent.front();
+    char data[17];
+    hex(g.data, g.len, data);
+    assert(g.key.id == 0x102ca040 && g.key.ext && g.key.bus == 1 && !strcmp(data, "00002E0000000000"));
+    char out[64];
+    assert(r.invoke("rpm", "", out, sizeof out) && !strcmp(out, "3000"));
+    io.us += 250000;
+    r.tick(io.us);
+    assert(io.sent.size() == 1 && r.stats.expired >= 1);
+    assert(r.invoke("rpm", "", out, sizeof out) && !strcmp(out, "stale"));
+    f.at = io.us;
+    f.data[0] = 0xe8;
+    f.data[1] = 3;
+    r.receive(f);
+    assert(r.run(1));
+    io.us += 20000;
+    r.tick(io.us);
+    assert(io.sent.size() == 2 && io.sent.back().data[2] == 0x11);
+    r.gap(0);
+    r.tick(io.us + 20000);
+    assert(io.sent.size() == 2);
+}
+static bool load(Runtime &r, const char *src, bool syntax = false) {
+    auto f = cJSON_CreateObject();
+    cJSON_AddStringToObject(f, "main", src);
+    bool ok = r.load(f, syntax);
+    cJSON_Delete(f);
+    return ok;
+}
+static void examples() {
+    Fake io;
+    Runtime bench(io, Source::Active, m), monitor(io, Source::Active, m);
+    auto open = [](Runtime &r, const char *path) {
+        std::ifstream in(path);
+        std::string src((std::istreambuf_iterator<char>(in)), {});
+        auto f = cJSON_Parse(src.c_str());
+        assert(f && r.load(f));
+        cJSON_Delete(f);
+    };
+    Runtime native(io, Source::Active, m);
+    open(native, "examples/emu-black/project.json");
+    open(bench, "examples/bench/project.json");
+    open(monitor, "examples/monitor/project.json");
+    Frame f{{0x600, 0, false}, io.us, 0, 0, 8, {0xb8, 0x0b}};
+    char data[20];
+    native.receive(f);
+    assert(native.invoke("rpm", "", data, sizeof data) && !strcmp(data, "3000"));
+    char dash[100];
+    assert(native.invoke("dashboard", "", dash, sizeof dash) && strstr(dash, "rpm=3000 km/h=-"));
+    monitor.receive(f);
+    assert(monitor.invoke("rpm", "", data, sizeof data) && !strcmp(data, "3000"));
+    monitor.tick(io.us);
+    assert(io.sent.empty());
+    bench.receive(f);
+    assert(bench.run(8));
+    bench.tick(io.us);
+    assert(io.sent.size() == 1 && io.sent.back().key.id == 0x411 && io.sent.back().key.bus == 1);
+    bench.receive({{0x412, 1, false}, io.us, 0, 0, 1, {0x42}});
+    assert(bench.run(8));
+    bench.tick(io.us);
+    assert(io.sent.size() == 2 && io.sent.back().key.id == 0x413 && io.sent.back().key.bus == 0 &&
+           io.sent.back().data[0] == 0x42);
+    bench.receive({{0x7e0, 1, false}, io.us, 0, 0, 3, {2, 1, 12}});
+    assert(bench.run(8));
+    bench.tick(io.us);
+    hex(io.sent.back().data, 8, data);
+    assert(io.sent.size() == 3 && io.sent.back().key.id == 0x7e8 && !strcmp(data, "04410C2EE0000000"));
+}
+static void emuBlack() {
+    Fake io;
+    Runtime r(io, Source::Active, m), other(io, Source::Preview, m);
+    assert(load(r, R"(
+        emu.configure(CAN_B,"v3",0x500,50)
+        local read = emu.bind("rpm","pps","tps","map","inj_pw","iat","clt","speed","oil_pressure","battery","fuel_pump","knocking","gearbox_mode","pwm1","lambda_target","tc_drpm_raw")
+        exports.check = function()
+            local rpm,pps,tps,map,pw,iat,clt,v,oil,batt,pump,knock,mode,pwm,target,tc=read()
+            assert(rpm==3000 and pps==30.5 and tps==42 and map==300 and pw==2 and iat==-10)
+            assert(clt==-40 and v==260 and oil==4.5 and batt==13.5 and pump and knock==false)
+            assert(mode==5 and pwm==77 and target==0.9 and tc==-100)
+            assert(emu.read("ain1")==2.5 and emu.read("ain4")==5 and emu.read("ain6")==1.25)
+            assert(emu.read("lambda")==1 and emu.read("ign_angle")==-2.5 and emu.read("dwell")==3)
+            assert(emu.read("egt2")==800 and emu.read("err_dbw") and emu.read("ecu_temp")==-1)
+            assert(emu.read("fuel_used")==12.34 and emu.read("fuel_pressure")==3)
+            return "OK"
+        end
+        exports.fresh = function()
+            local rpm,pps,tps=read()
+            return tostring(rpm).."/"..tostring(tps)
+        end
+        local s=signal.create(50)
+        local j=can.periodic(CAN_A,22,"",5,false,s)
+        exports.refresh = function()
+            local rpm,f=emu.sample("rpm")
+            if not f then assert(rpm==nil) return "empty" end
+            assert(f.bus==CAN_B and f.id==0x500)
+            can.update(j,string.pack("<I2",rpm),s,f)
+            return f.us
+        end
+    )"));
+    assert(load(other, R"(
+        emu.configure(CAN_A,"v2",0x600,250,"dbc")
+        exports.check=function()
+            assert(emu.read("tps")==30.5 and emu.read("lambda_target")==1)
+            assert(emu.read("gearbox_mode")==2 and emu.read("pwm1")==90 and emu.read("brake_switch"))
+            return "OK"
+        end
+    )"));
+    auto check = [](Runtime &vm, const char *name, const char *expected) {
+        char ans[64]{};
+        assert(vm.invoke(name, "", ans, sizeof ans) && !strcmp(ans, expected));
+    };
+    Frame frames[] = {
+        {{0x500, 1}, io.us, 0, 0, 8, {0xb8, 11, 61, 246, 44, 1, 124, 0}},
+        {{0x501, 1}, io.us, 0, 0, 8, {0, 2, 0, 3, 0, 1, 0, 4}},
+        {{0x502, 1}, io.us, 0, 0, 8, {4, 1, 101, 80, 72, 48, 216, 255}},
+        {{0x503, 1}, io.us, 0, 0, 8, {251, 60, 128, 200, 0, 2, 32, 3}},
+        {{0x504, 1}, io.us, 0, 0, 8, {3, 255, 244, 1, 0, 2, 128, 30}},
+        {{0x505, 1}, io.us, 0, 0, 8, {84, 100, 156, 255, 20, 0, 5, 7}},
+        {{0x506, 1}, io.us, 0, 0, 8, {0, 0, 0, 1, 1, 2, 3, 1}},
+        {{0x507, 1}, io.us, 0, 0, 8, {0, 1, 77, 0xa5, 90, 75, 210, 4}},
+    };
+    auto bad = frames[0];
+    bad.rtr = true;
+    r.receive(bad);
+    bad.rtr = false;
+    bad.len = 7;
+    r.receive(bad);
+    bad.len = 8;
+    bad.key.ext = true;
+    r.receive(bad);
+    bad.key = {0x500, 0};
+    r.receive(bad);
+    bad.key = {0x508, 1};
+    r.receive(bad);
+    check(r, "fresh", "nil/nil");
+    for (auto f : frames) {
+        r.receive(f);
+        f.key = {f.key.id + 0x100, 0};
+        if (f.key.id == 0x607) {
+            f.data[2] = 2;
+            f.data[3] = 128;
+        }
+        other.receive(f);
+    }
+    check(r, "check", "OK");
+    check(other, "check", "OK");
+    io.us += 20000;
+    check(r, "refresh", "10000");
+    r.tick(io.us);
+    assert(io.sent.size() == 1 && io.sent[0].data[0] == 0xb8);
+    auto later = frames[5];
+    later.at = io.us;
+    r.receive(later);
+    io.us += 30000;
+    check(r, "fresh", "nil/42.0");
+    check(r, "refresh", "empty");
+    r.tick(io.us);
+    assert(io.sent.size() == 1);
+    r.gap(0);
+    check(r, "fresh", "nil/42.0");
+    r.gap(1);
+    r.receive(later);
+    check(r, "fresh", "nil/nil");
+    for (int i = 0; i < 80000; i++) {
+        auto f = frames[i % 8];
+        f.at = ++io.us;
+        r.receive(f);
+    }
+    check(r, "check", "OK");
+    assert(!r.stats.queued && !r.stats.events && !r.stats.drops && !r.nw && !r.nf);
+    puts("EMU replay: 80000 frames, zero subscription events, watches or drops");
+    for (auto script :
+         {"emu.configure(0,'v3',0x7f9)", "emu.configure(2,'v3')", "emu.configure(0,'v1')",
+          "emu.configure(0,'v2',0,0)", "emu.configure(0,'v2') emu.bind('pps')", "emu.read('rpm')",
+          "emu.configure(0,'v2') emu.configure(1,'v3')", "emu.configure(0,'v3') emu.bind('typo')"}) {
+        Runtime invalid(io, Source::Preview, m);
+        assert(!load(invalid, script));
+    }
+}
+static void expiry() {
+    Fake io;
+    Runtime r(io, Source::Active, m);
+    assert(load(r, R"(
+      local s=signal.create(25)
+      local j=can.periodic(1,111,"",10,false,s)
+      can.fallback(j,"F")
+      local n=0
+      can.on_gap(function(b, count) n=n+count end)
+      can.subscribe(0,22,function(f) can.update(j,f.data,s) end)
+      exports.count=function() return n end
+    )"));
+    auto step = [&]() {
+        io.us += 10000;
+        assert(r.run(8));
+        r.tick(io.us);
+    };
+    step();
+    assert(io.sent.empty());
+    auto f = Frame{{22, 0, false}, io.us, 0, 0, 1, {'A'}};
+    r.receive(f);
+    step();
+    step();
+    step();
+    assert(io.sent.size() == 3 && io.sent[0].data[0] == 'A' && io.sent[1].data[0] == 'A' &&
+           io.sent[2].data[0] == 'F');
+    r.gap(1);
+    r.gap(0);
+    r.receive(f);
+    step();
+    char s[8];
+    assert(r.invoke("count", "", s, sizeof s) && !strcmp(s, "2") && io.sent.size() == 3);
+    f.at = io.us;
+    r.receive(f);
+    step();
+    assert(io.sent.size() == 4 && io.sent.back().data[0] == 'A');
+}
+static void loadTest() {
+    Fake io;
+    Runtime active(io, Source::Active, m), preview(io, Source::Preview, m);
+    const char *script = R"(
+        local w=can.watch(0,0x600)
+        local ttl=signal.create(250)
+        local j=can.periodic(1,0x102CA040,"",20,true,ttl)
+        local count=0
+        can.subscribe(0,0x600,function(f)
+            count=count+1
+            can.update(j,f.data,ttl)
+        end)
+        exports.count=function() return count end
+    )";
+    assert(load(active, script) && load(preview, script));
+    // Simulate 600 s at 2,000 frames/s, zero wall-clock pacing.
+    for (unsigned i = 1; i <= 1200000; i++) {
+        io.us += 500;
+        Frame f{{0x600, 0, false}, io.us, 0, i, 8};
+        memcpy(f.data, &i, sizeof i);
+        for (auto r : {&active, &preview}) {
+            r->receive(f);
+            if (i % 2 == 0) {
+                assert(r->run(16));
+                r->tick(io.us);
+            }
+        }
+    }
+    for (auto r : {&active, &preview}) {
+        char n[32];
+        assert(r->invoke("count", "", n, sizeof n) && !strcmp(n, "1200000"));
+        assert(r->stats.drops == 0 && r->stats.replaced == 1199999 && r->stats.missed == 0);
+    }
+    assert(io.sent.size() == 30000 && io.preview.size() == 30000);
+    for (unsigned i = 0; i < io.sent.size(); i++) {
+        unsigned actual;
+        memcpy(&actual, io.sent[i].data, sizeof actual);
+        assert(actual == (i + 1) * 40);
+    }
+    printf("Simulation: 1200000 RX x 2 runtimes, 30000 scheduled, 30000 preview, Lua peak %zu bytes\n",
+           active.mem.peak);
+}
+static void wireless() {
+    using namespace gw::capture;
+    Buffer<256> ring;
+    Packet p{};
+    p.collect(ring, {});
+    assert(p.bytes() == 64 && p.header.cursor == 0 && p.header.count == 0);
+    Frame f{{0x123456, 1, true}, 123456, 0, 65538, 3, {0x01, 0xaa, 0xfe, 0xff}};
+    ring.push(encode(f, 0, f.at));
+    f.rtr = true;
+    ring.push(encode(f, Tx, f.at + 1));
+    ring.push(encode(Frame{}, Gap, 123458));
+    p.collect(ring, {});
+    assert(p.bytes() == 136 && p.header.count == 3 && p.header.cursor == 3);
+    auto bytes = reinterpret_cast<unsigned char *>(&p);
+    assert(!memcmp(bytes, "T2C1", 4) && bytes[4] == 64 && bytes[6] == 3 && bytes[8] == 3);
+    char hexdata[49];
+    hex(bytes + 64, 24, hexdata);
+    assert(!strcmp(hexdata, "40E2010000000000563412000200030301AAFE0000000000"));
+    assert(p.records[1].flags == 15 && !p.records[1].data[0] && p.records[2].flags == Gap);
+    Packet filtered{};
+    filtered.collect(ring, {0, 0x600});
+    assert(filtered.header.count == 1 && filtered.records[0].flags == Gap && filtered.header.cursor == 3);
+    for (unsigned i = 0; i < 300; ++i) {
+        f.key = {0x600 + (i % 4), uint8_t(i & 1), false};
+        f.rtr = false;
+        f.seq = i;
+        ring.push(encode(f, 0, i));
+    }
+    auto resume = p.header.cursor;
+    p.collect(ring, {});
+    assert(p.header.count == 160 && p.header.lost == 44 && p.records[0].seq == 44);
+    p.collect(ring, {});
+    assert(p.header.count == 96 && p.header.lost == 0 && p.records[95].seq == 299 &&
+           p.header.cursor == ring.head());
+    filtered.header.cursor = resume;
+    filtered.collect(ring, {1, 0x603});
+    assert(filtered.header.count == 64 && filtered.header.lost == 44);
+    for (unsigned i = 0; i < 64; i++)
+        assert(filtered.records[i].seq == 47 + 4 * i);
+    Buffer<1024> fast;
+    Packet stream{};
+    for (int i = 0; i < 10000; ++i) {
+        for (int j = 0; j < 100; ++j)
+            fast.push(encode(f, 0, i * 100 + j));
+        stream.collect(fast, {});
+        assert(stream.header.count == 100 && !stream.header.lost &&
+               stream.records[99].us == stream.header.cursor - 1);
+    }
+    assert(stream.header.cursor == 1000000);
+    puts(
+        "Wireless CAN replay passed: 1000000 records, wire format, wrapping, filters, gaps, cursor recovery");
+}
+int main() {
+    wireless();
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    puts("iso");
+    iso();
+    puts("project");
+    runProject();
+    puts("filters");
+    Fake io;
+    Runtime r(io, Source::Active, m);
+    assert(load(r, R"(local w=can.watch(0,12)
+ local v=""
+ can.subscribe(0,12,function(f) v=v..f.data end)
+ exports.get=function() return v..can.latest(w).data end)"));
+    Frame f{{12, 0, false}, 100, 0, 1, 1, {'A'}};
+    r.receive(f);
+    f.data[0] = 'B';
+    r.receive(f);
+    f.data[0] = 'C';
+    f.key.bus = 1;
+    r.receive(f);
+    f.key = {12, 0, true};
+    r.receive(f);
+    assert(r.run(10));
+    char out[32];
+    assert(r.invoke("get", "", out, sizeof out) && !strcmp(out, "ABB"));
+    assert(r.stats.replaced == 1);
+    f.key.ext = false;
+    for (int i = 0; i < 300; i++)
+        r.receive(f);
+    assert(r.stats.drops > 0 && r.stats.gaps > 0);
+    for (auto script : {"while true do end", "local a=string.rep('x',1000000)", "can.send(0,1,'')",
+                        "error('fail')", "require('missing')", "invalid ###"}) {
+        puts(script);
+        Runtime broken(io, Source::Preview, m);
+        assert(!load(broken, script));
+    }
+    Runtime syntax(io, Source::Preview, m);
+    assert(load(syntax, "error('not executed')", true));
+    examples();
+    emuBlack();
+    expiry();
+    loadTest();
+    puts("gateway tests passed");
+}
