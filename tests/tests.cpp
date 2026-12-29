@@ -1,6 +1,7 @@
 #include "gateway.hpp"
 #include "capture.hpp"
 #include "elm.hpp"
+#include "../main/mcp_tx.hpp"
 #include <cassert>
 #include <vector>
 #include <fstream>
@@ -802,7 +803,38 @@ static void wireless() {
     puts(
         "Wireless CAN replay passed: 1000000 records, wire format, wrapping, filters, gaps, cursor recovery");
 }
+static void mcpCompletion() {
+    using mcp::Result;
+    // The IRQ snapshot has RX0IF and a sticky MERRF. TX completes while
+    // RX is being drained, before the next TXB0CTRL read.
+    uint8_t flags = 0x81;
+    assert((flags & mcp::interrupts) == 1);
+    auto result = mcp::completion([&](uint8_t reg, uint8_t &value) {
+        if (reg == 0x30) {
+            flags |= mcp::txFlag;
+            value = 0;
+        } else {
+            assert(reg == 0x2c);
+            value = flags;
+        }
+        return true;
+    });
+    assert(result == Result::sent);
+    auto sample = [](uint8_t control, uint8_t irq, int fail = -1) {
+        return mcp::completion([&](uint8_t reg, uint8_t &value) {
+            value = reg == 0x30 ? control : irq;
+            return reg != fail;
+        });
+    };
+    assert(sample(8, 4) == Result::pending);
+    assert(sample(0, 0x80) == Result::failed);
+    for (int bit : {0x10, 0x20, 0x40})
+        assert(sample(bit, 4) == Result::failed);
+    for (int reg : {0x30, 0x2c})
+        assert(sample(0, 4, reg) == Result::pending);
+}
 int main() {
+    mcpCompletion();
     wireless();
     setvbuf(stdout, nullptr, _IONBF, 0);
     puts("iso");

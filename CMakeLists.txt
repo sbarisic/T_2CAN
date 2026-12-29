@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(IDF_TARGET esp32s3)
 set(COMPONENTS main)
-set(GATEWAY_VERSION "2.6.0" CACHE STRING "Gateway release")
+set(GATEWAY_VERSION "2.6.1" CACHE STRING "Gateway release")
 set(PROJECT_VER "H784.1-${GATEWAY_VERSION}")
 if(T2CAN_BENCH)
   set(PROJECT_VER "BENCH-${GATEWAY_VERSION}")

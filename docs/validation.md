@@ -1,6 +1,39 @@
 # H784 bench report
 
-**Scope** — development firmware on one isolated ESP32-S3 H784. No vehicle, ECU, dashboard, separate CAN peer or single-wire interface participated.
+**Scope** — one isolated ESP32-S3 H784. Starting with 2.6.1 testing, a USB CANable simulates ECUs on CAN A. Earlier tests used no separate CAN peer. Vehicle, production ECU, dashboard and single-wire tests remain open.
+
+## H784.1-2.6.1 transmission confirmation
+
+Pinned HTTPS OTA installed `build/t2can.bin` (1,440,448 bytes, SHA-256 `A46883C5291791930D5EAF29C719252C1B2F9B1D79B7BCB0DB64D9EB9029B3C1`) in slot 2. Slot 1 retained 2.6.0. The administrator login, editor, revision 14 and all three project hashes matched after installation.
+
+The old driver could read CANINTF before TX finished and TXB0CTRL after it finished, then declare failure without checking TX0IF again. An unrelated latched interrupt flag could keep the loop running. The driver now masks disabled interrupts, waits for TXREQ to clear, then checks fresh TX0IF and abort, arbitration and error bits under the hardware lock. The host test forces the interleaving and checks pending, failure and SPI read error paths. See the [MCP2515 data sheet, sections 3 and 7](https://ww1.microchip.com/downloads/en/DeviceDoc/MCP2515-Family-Data-Sheet-DS20001801K.pdf).
+
+| Firmware | CAN A rate | Correct polls before ATMA | Ordered monitor frames | Correct polls after ATMA |
+|---|---|---:|---:|---:|
+| 2.6.0 | 500 kbit/s | 50/50 | 1,000/1,000 | 29/50 |
+| 2.6.1 | 500 kbit/s | 50/50 | 1,000/1,000 | 50/50 |
+| 2.6.1 | 250 kbit/s | 50/50 | 1,000/1,000 | 50/50 |
+
+The CANable saw all 50 requests in the failing run. Firmware 2.6.0 returned 21 false CAN ERROR replies. On 2.6.1 the physical protocol checks passed 32/32 and both missing-ACK tests reported failure followed by a confirmed send. During the 250 kbit/s monitor stream the aggregate controller error count increased by two. The cause remains unverified. No frames were lost, no controller overran or went bus-off, and the counts stayed unchanged during polling. The suite warns separately on monitor error counter changes.
+
+After restoration, the [radio regression](../tests/elm_can.py) replayed 114 TCP probes with the expected 33 unsupported responses. BLE virtual 29-bit replies, flow-control setup and monitor controls passed. Physical requests were exercised via TCP. The BLE checks used virtual mode.
+
+## CANable regression
+
+[tests/canable.py](../tests/canable.py) changes CAN A to active mode, sends test traffic, deliberately tests one missing acknowledgement and reboots the board several times. Use a stable supply and an isolated two-node bench. Keep CAN B disconnected. Connect CANable H, L and GND to CANHA, CANLA and SGNDA. Use one 120 Ω terminator at each end. The stock H784 already has one on CAN A.
+
+Use the 170 MHz CANable 2 running gs_usb with WinUSB on its CAN interface. Disconnect other adapters with USB ID `1D50:606F`. Start with both buses listen-only, no capture, preview or ELM clients, and ELM disabled or in persistent virtual mode. Stop custom Lua projects first. The [passive monitor](../examples/monitor/project.json) can stay running.
+
+```powershell
+python -m pip install gs-usb==0.3.1 pyusb==1.3.1 libusb-package==1.0.26.1
+python tests/canable.py t2can.local --isolated-bench --cert .local/cert.pem
+```
+
+Use the board's address if mDNS is unavailable. The test prompts for the administrator password. Add `--rate 500000` or `--rate 250000` to run a single speed. The 500 kbit/s run also checks raw frames in both directions, RPM freshness and monitor filtering. Each speed exercises functional and directed queries, two responders, VIN flow control and timeout handling with both ID widths.
+
+For the completion regression, the suite checks 50 directed RPM reads before and after a five-second stream of 1,000 numbered frames over Wi-Fi ELM `ATMA`. It validates each CAN request and USB echo, the complete monitor output, each ELM reply and controller counts. The final test stops the peer for one one-shot transmission, checks for a failed event, reconnects the peer and verifies the next transmission.
+
+Results go to `.local/canable-*/results.jsonl`. Failures return a nonzero exit code. The suite restores the initial bus and ELM settings in a cleanup block. If power or connectivity is lost, check listen-only and ELM settings before reconnecting anything else. Reboots clear volatile logs and counters.
 
 ## H784.1-2.6.0 CAN protocols and monitoring
 

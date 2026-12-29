@@ -9,5 +9,5 @@ if(-not (Get-Command idf.py -ErrorAction SilentlyContinue)){
     $env:Path="$env:IDF_PYTHON_ENV_PATH\Scripts;$env:Path"
     . "$IdfRoot\export.ps1"
 }
-idf.py -D T2CAN_BENCH=OFF -D GATEWAY_VERSION=2.6.0 build
+idf.py -D T2CAN_BENCH=OFF -D GATEWAY_VERSION=2.6.1 build
 exit $LASTEXITCODE

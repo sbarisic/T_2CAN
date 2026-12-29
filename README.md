@@ -2,7 +2,7 @@
 
 Turn a [LILYGO T-2CAN H784](https://wiki.lilygo.cc/products/industrial-series/t-2can/) into a dual-channel Classic CAN recorder and programmable gateway. Capture both buses over Wi-Fi, inspect frames in a browser, or run a Lua project on the ESP32-S3 to translate selected messages between buses. Saved projects start without waiting for Wi-Fi.
 
-**Firmware 2.6.0 · Bench release.** Both buses default to listen-only at 500 kbit/s. The firmware forwards nothing automatically. Full-load capture on two physical buses and vehicle-specific dashboard messages still need [qualification](docs/validation.md#remaining-qualification).
+**Firmware 2.6.1 · Bench release.** Both buses default to listen-only at 500 kbit/s. The firmware forwards nothing automatically. Full-load capture on two physical buses and vehicle-specific dashboard messages still need [qualification](docs/validation.md#remaining-qualification).
 
 [First installation](docs/updates.md#usb-installation) · [Wireless capture](docs/wireless.md) · [Lua and HTTPS API](docs/api.md) · [EMU Black channels](docs/emu-black.md) · [Bench results](docs/validation.md)
 
@@ -117,7 +117,7 @@ dotnet run --project tools/WirelessCan -c Release -- --self-test
 
 The application image is `build/t2can.bin`. Use the [USB installation procedure](docs/updates.md#usb-installation) for initial setup and the web updater for later releases. Running `idf.py flash` or `app-flash` on a commissioned device can overwrite a selected or protected slot.
 
-See the [bench report](docs/validation.md) for browser tests, isolated hardware checks and remaining work.
+See the [bench report](docs/validation.md) for browser tests, isolated hardware checks and remaining work. The [CANable regression suite](docs/validation.md#canable-regression) exercises physical CAN A, ELM monitoring and transmission confirmation on an isolated two-node bench.
 
 ## Access and storage
 

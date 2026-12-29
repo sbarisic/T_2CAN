@@ -1,4 +1,5 @@
 #include "system.hpp"
+#include "mcp_tx.hpp"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_twai_onchip.h"
@@ -43,13 +44,20 @@ bool writeReg(uint8_t a, uint8_t v) {
     uint8_t p[] = {2, a, v};
     return exchange(p, sizeof p);
 }
-uint8_t readReg(uint8_t a) {
+bool tryReadReg(uint8_t a, uint8_t &value) {
     uint8_t p[] = {3, a, 0};
-    return exchange(p, sizeof p) ? p[2] : 0xff;
+    if (!exchange(p, sizeof p))
+        return false;
+    value = p[2];
+    return true;
 }
-void modify(uint8_t a, uint8_t mask, uint8_t v) {
+uint8_t readReg(uint8_t a) {
+    uint8_t value;
+    return tryReadReg(a, value) ? value : 0xff;
+}
+bool modify(uint8_t a, uint8_t mask, uint8_t v) {
     uint8_t p[] = {5, a, mask, v};
-    exchange(p, sizeof p);
+    return exchange(p, sizeof p);
 }
 bool mcpStart(bool loop) {
     gpio_set_level(rst, 0);
@@ -67,7 +75,7 @@ bool mcpStart(bool loop) {
     writeReg(0x60, 0x64);
     writeReg(0x70, 0x60); // receive all, roll RXB0 into RXB1
     writeReg(0x2c, 0);
-    writeReg(0x2b, 0x27);
+    writeReg(0x2b, mcp::interrupts);
     uint8_t mode = loop ? 0x40 : cfg.listen[0] ? 0x60 : 0;
     writeReg(0xf, mode | 8); // one-shot TX
     for (int i = 0; i < 20; i++) {
@@ -122,6 +130,11 @@ void complete(int b, bool ok) {
     device.log(owners[b], ok ? "tx" : "failed", "", &pending[b]);
     busy[b] = false;
 }
+void retireMcpTx() {
+    auto result = mcp::completion(tryReadReg);
+    if (result != mcp::Result::pending && modify(0x2c, mcp::txFlag, 0))
+        complete(0, result == mcp::Result::sent);
+}
 void mcpInterrupt(void *) {
     BaseType_t wake = pdFALSE;
     vTaskNotifyGiveFromISR(mcpTask, &wake);
@@ -133,13 +146,19 @@ void drain(void *) {
         ulTaskNotifyTake(pdTRUE, 1);
         for (int i = 0; i < 32 && status[0].ready; i++) {
             Guard g(hardware);
-            if (!busy[0] && gpio_get_level(irq))
+            if (gpio_get_level(irq))
                 break;
-            uint8_t flags = readReg(0x2c);
+            uint8_t flags;
+            if (!tryReadReg(0x2c, flags))
+                break;
+            // MERRF can stay latched with no enabled interrupt pending.
+            flags &= mcp::interrupts;
             if (!flags)
                 break;
             if (flags & 0x20) {
-                uint8_t e = readReg(0x2d);
+                uint8_t e;
+                if (!tryReadReg(0x2d, e))
+                    break;
                 if (e & 0xc0) {
                     status[0].overflow++;
                     gapMask.fetch_or(1);
@@ -165,17 +184,13 @@ void drain(void *) {
                         }
                     }
                 }
-            if (flags & 4) {
-                complete(0, !(readReg(0x30) & 0x70));
-                modify(0x2c, 4, 0);
-            } else if (busy[0] && !(readReg(0x30) & 8))
-                complete(0, false);
+            if (flags & mcp::txFlag)
+                retireMcpTx();
         }
         Guard g(hardware);
-        if (busy[0] && !(readReg(0x30) & 8)) {
-            complete(0, !!(readReg(0x2c) & 4) && !(readReg(0x30) & 0x70));
-            modify(0x2c, 4, 0);
-        }
+        // A failed one-shot may leave TXREQ clear without raising TX0IF.
+        if (busy[0])
+            retireMcpTx();
         int result = done.exchange(0);
         if (result)
             complete(1, result > 0);
