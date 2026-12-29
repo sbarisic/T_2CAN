@@ -1,0 +1,17 @@
+Name,ShortName,ModeAndPID,Equation,Min Value,Max Value,Units,Header
+EMU Oil pressure,Oil P,221001,(A*256+B)/100,0,16,bar,7E0
+EMU Oil temperature,Oil T,221002,A*256+B,0,255,C,7E0
+EMU Fuel pressure,Fuel P,221003,(A*256+B)/100,0,16,bar,7E0
+EMU Boost target,Boost target,221004,A*256+B,0,600,kPa,7E0
+EMU Injector pulse width,Inj PW,221005,(A*256+B)/1000,0,65,ms,7E0
+EMU Gear,Gear,221006,A*256+B,0,8,,7E0
+EMU Lambda target,Target,221007,(A*256+B)/1000,0,2,lambda,7E0
+EMU Ethanol content,Ethanol,221008,A*256+B,0,100,%,7E0
+EMU Exhaust temperature 1,EGT1,221009,A*256+B,0,1200,C,7E0
+EMU Exhaust temperature 2,EGT2,22100A,A*256+B,0,1200,C,7E0
+EMU Knock flag,Knock,22100B,A*256+B,0,1,,7E0
+EMU Accelerator V3,Pedal,22100C,(A*256+B)/10,0,100,%,7E0
+EMU ECU temperature,ECU T,22100D,A*256+B-40,-40,127,C,7E0
+EMU Traction control active,TC,22100E,A*256+B,0,1,,7E0
+EMU Lambda,Lambda,22100F,(A*256+B)/1000,0,2,lambda,7E0
+EMU Manifold absolute pressure,MAP,221010,A*256+B,0,600,kPa,7E0

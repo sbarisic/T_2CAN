@@ -1135,6 +1135,63 @@
             </fieldset>
           </div>
         </div>
+        <div class="box space" id="elmPanel">
+          <div class="bar">
+            <h2 class="grow">Car Scanner · ELM327</h2>
+            <span class="tag" id="elmState">Off</span>
+          </div>
+          <div class="row">
+            <fieldset>
+              <label
+                >Data source<select id="elmMode">
+                  <option value="virtual">Virtual ECU · EMU Black</option>
+                  <option value="physical">Physical OBD-II</option>
+                  <option value="hybrid">Hybrid · virtual data, physical DTCs</option>
+                </select></label
+              >
+              <label
+                >CAN interface<select id="elmBus">
+                  <option value="0">CAN A</option>
+                  <option value="1">CAN B</option>
+                </select></label
+              >
+              <small id="elmHint"></small>
+            </fieldset>
+            <fieldset>
+              <label
+                >Standard EMU stream<select id="elmVersion">
+                  <option value="3">EMU Black V3</option>
+                  <option value="2">EMU Black V2</option>
+                </select></label
+              >
+              <div class="bar">
+                <label class="grow">Base ID in hex<input id="elmBase" value="600" maxlength="3" /></label>
+                <label class="grow"
+                  >Timeout in ms<input type="number" id="elmTtl" value="250" min="1" max="60000"
+                /></label>
+              </div>
+              <label><input id="elmDbc" type="checkbox" />DBC layout for base + 7</label>
+            </fieldset>
+            <fieldset>
+              <label><input id="elmBle" type="checkbox" checked />Bluetooth LE · T2CAN-OBD</label>
+              <label><input id="elmWifi" type="checkbox" checked />Wi-Fi · <span id="elmAddr"></span></label>
+              <label><input id="elmLua" type="checkbox" />Allow Lua PID callbacks</label>
+              <label><input id="elmPersist" type="checkbox" />Start automatically at boot</label>
+            </fieldset>
+          </div>
+          <p>
+            ELM clients connect without the administrator password. Nearby BLE devices and hosts on the same
+            network can read enabled data. Use a trusted environment.
+          </p>
+          <div class="bar">
+            <button id="elmStart" class="primary">Enable for 1 hour</button>
+            <button id="elmStop">Disable</button>
+            <button id="elmCsv">Download sensor CSV</button>
+          </div>
+          <div class="space">
+            <small id="elmLive"></small><small class="bad" role="alert" id="elmError"></small>
+          </div>
+        </div>
         <div class="box space" id="firmwarePanel">
           <div class="bar">
             <h2 class="grow">Firmware</h2>
@@ -1226,7 +1283,9 @@
         ),
       );
       const literals = new Set(["true", "false", "nil", "CAN_A", "CAN_B"]);
-      const libraries = new Set("can signal timer isotp emu exports math string table utf8 _G".split(" "));
+      const libraries = new Set(
+        "can signal timer isotp emu obd exports math string table utf8 _G".split(" "),
+      );
       const luaToken =
         /--|\[=*\[|['"]|[a-zA-Z_]\w*|0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)(?:[pP][+-]?\d+)?|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\.{2,3}/g;
       function colorLua(src, target) {
@@ -1356,6 +1415,7 @@
         $("version").textContent =
           "Revision " + s.revision + " · " + (s.draft < 0 ? "Active files" : "Draft available");
         $("stats").textContent = JSON.stringify(s, null, 2);
+        showElm(s.elm);
         if (!recorder) {
           $("captureState").textContent = s.capture?.streaming ? "Streaming" : "Ready";
           $("record").disabled = !!s.capture?.streaming;
@@ -1380,7 +1440,97 @@
         }
         for (const k of ["policy", "delay", "retries", "ssid"]) $(k).value = state[k];
         $("external").checked = state.external;
+        const e = state.elm;
+        if (e) {
+          $("elmMode").value = e.mode;
+          $("elmVersion").value = e.version;
+          $("elmBase").value = e.base.toString(16).toUpperCase();
+          $("elmTtl").value = e.ttl;
+          $("elmBus").value = e.bus;
+          for (const k of ["Wifi", "Ble", "Persist", "Dbc", "Lua"]) $("elm" + k).checked = e[k.toLowerCase()];
+        }
+        elmOptions();
       }
+      $("elmAddr").textContent = location.hostname + ":35000";
+      function showElm(e) {
+        if (!e) return;
+        $("elmState").textContent = e.enabled
+          ? e.persist
+            ? "Automatic"
+            : Math.ceil(e.remaining / 60) + " min left"
+          : "Off";
+        $("elmStop").disabled = !e.enabled;
+        $("elmLive").textContent = e.enabled
+          ? [
+              e.mode + " · CAN " + "AB"[e.bus],
+              e.wifi ? (e.tcpClient ? "Wi-Fi connected" : e.listening ? "TCP ready" : "TCP starting") : "",
+              e.ble
+                ? e.bleClient
+                  ? "BLE connected"
+                  : e.advertising
+                    ? "BLE advertising"
+                    : "BLE starting"
+                : "",
+              e.commands + " commands",
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "Adapter off. Enabling takes effect without a reboot.";
+      }
+      function elmOptions() {
+        const mode = $("elmMode").value,
+          physical = mode === "physical";
+        for (const k of ["Base", "Ttl", "Version", "Dbc", "Lua"]) $("elm" + k).disabled = physical;
+        if (physical) $("elmLua").checked = false;
+        $("elmPersist").disabled = mode !== "virtual" || $("elmLua").checked;
+        if ($("elmPersist").disabled) $("elmPersist").checked = false;
+        $("elmStart").textContent = $("elmPersist").checked ? "Enable at every boot" : "Enable for 1 hour";
+        $("elmHint").textContent =
+          mode === "virtual"
+            ? "Reads the broadcast stream. Works in listen-only mode."
+            : "Sends diagnostic requests on an active 500 kbit/s bus. Read services only.";
+      }
+      for (const id of ["elmMode", "elmLua", "elmPersist"]) $(id).onchange = elmOptions;
+      async function changeElm(enabled) {
+        $("elmError").textContent = "";
+        const b = { enabled };
+        if (enabled) {
+          const base = $("elmBase").value.trim();
+          if (!/^[a-f0-9]{1,3}$/i.test(base))
+            return ($("elmError").textContent = "Enter a hexadecimal base ID.");
+          Object.assign(b, {
+            mode: $("elmMode").value,
+            bus: +$("elmBus").value,
+            version: +$("elmVersion").value,
+            base: parseInt(base, 16),
+            ttl: +$("elmTtl").value,
+          });
+          for (const k of ["Ble", "Wifi", "Lua", "Dbc", "Persist"]) b[k.toLowerCase()] = $("elm" + k).checked;
+          if (b.mode !== "virtual") {
+            if (
+              !confirm(
+                "Allow connected ELM clients to send read requests on CAN " + "AB"[b.bus] + " for one hour?",
+              )
+            )
+              return;
+            b.allowPhysical = true;
+          }
+        }
+        try {
+          showElm(await api("elm", b));
+        } catch (e) {
+          $("elmError").textContent = e.message;
+        }
+      }
+      action("elmStart", () => changeElm(true));
+      action("elmStop", () => changeElm(false));
+      action("elmCsv", async () => {
+        const a = document.createElement("a");
+        a.download = "emu-black.csv";
+        a.href = URL.createObjectURL(new Blob([await api("elm-sensors")], { type: "text/csv" }));
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
       function show(name) {
         for (const b of document.querySelectorAll("nav button")) {
           const on = b.dataset.tab === name;

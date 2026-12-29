@@ -22,6 +22,10 @@ This isolated-bench example repacks two bytes. Lua payloads are **binary strings
 
 Call `emu.configure(CAN_A, "v3")` at startup. Use `local read = emu.bind("rpm", "clt", "lambda")` once and `local rpm, clt, lambda = read()` in a timer or export. Each stale channel returns nil independently. See the [channel list, V2/V3 differences and examples](emu-black.md).
 
+### Phone gauges
+
+Register a custom sensor at startup with `obd.pid(0x22, 0x2001, callback, "u16", 100)`. A matching ELM request invokes the callback when Lua access is enabled. Return a number or nil. See [encoding, limits and a working example](elm327.md#lua-gauges).
+
 ### Register while loading
 
 | Binding | Effect |
@@ -52,6 +56,8 @@ For [initial setup, firmware status, binary uploads and rollback](updates.md), u
 | Action | Body and response |
 | --- | --- |
 | `logout` / `password` | End current session or set `password` of 12–128 bytes, ending all sessions. |
+| `elm` | Apply [Car Scanner settings](elm327.md#management-api) or disable with `{"enabled":false}`. Reconfiguring closes both ELM sessions. |
+| `elm-sensors` | Returns the native EMU Black sensor CSV as a JSON string. |
 | `status` | Returns uptime, project metadata, VM counters, heap and stack statistics, configuration and `buses` in A, B order. Check `ready` after a restart. |
 | `settings` | Partial configuration. `rateA,rateB` in bit/s, booleans `listenA,listenB,external`, `ssid,pass` and recovery fields. A successful write reboots. Omit pass to retain it for the same SSID. Empty SSID selects AP only. |
 | `project` | Returns `files` and metadata. Defaults to draft or active. Pass `slot` from `active,previous,draft` to read a specific retained project. A slot of -1 is absent. |

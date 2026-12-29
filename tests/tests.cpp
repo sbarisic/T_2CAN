@@ -1,5 +1,6 @@
 #include "gateway.hpp"
 #include "capture.hpp"
+#include "elm.hpp"
 #include <cassert>
 #include <vector>
 #include <fstream>
@@ -364,6 +365,110 @@ static void loadTest() {
     printf("Simulation: 1200000 RX x 2 runtimes, 30000 scheduled, 30000 preview, Lua peak %zu bytes\n",
            active.mem.peak);
 }
+static void carScanner() {
+    struct Mock : ElmSource {
+        Runtime *r = nullptr;
+        unsigned sent = 0;
+        bool custom(uint16_t id, uint16_t &out) override { return r->readDid(id, out); }
+        void query(Elm &elm, const uint8_t *q, int n) override {
+            ++sent;
+            uint8_t data[] = {uint8_t(q[0] + 0x40), 0, 0};
+            elm.response(0x7e8, data, 3);
+            elm.response(0x7e9, data, 3);
+        }
+    } source;
+    Fake io;
+    Runtime script(io, Source::Active, m);
+    assert(load(script, R"(obd.pid(0x22,0x2001,function() return 12.34 end,"u16",100)
+      obd.pid(0x22,0x2002,function() return nil end))"));
+    source.r = &script;
+    Emu cache;
+    cache.bus = 0;
+    cache.v3 = true;
+    cache.ttl = 250000;
+    Elm elm;
+    auto mode = ElmMode::Virtual;
+    auto command = [&](std::string cmd, const std::string &expected) {
+        for (auto c : cmd)
+            assert(!elm.feed(c));
+        assert(elm.feed('\r'));
+        elm.execute(source, cache, io.us, mode);
+        if (std::string(elm.output) != expected + "\r\r>")
+            printf("ELM %s got %s\n", cmd.c_str(), elm.output);
+        assert(std::string(elm.output) == expected + "\r\r>");
+    };
+    command("ATZ", "ATZ\rELM327 v1.5");
+    command("ate0", "ate0\rOK");
+    command("\nATL0", "OK");
+    command("ATSP0", "OK");
+    command("ATDPN", "A6");
+    command("01 00 1", "41 00 08 3E 80 01");
+    command("0120", "41 20 00 00 20 01");
+    command("0140", "41 40 50 80 40 10");
+    command("010C", "NO DATA");
+    cache.receive({{0x600, 0}, io.us, 0, 1, 8, {0xb8, 11, 100, 246, 44, 1, 124, 0}});
+    cache.receive({{0x602, 0}, io.us, 0, 1, 8, {60, 0, 100, 86, 72, 48, 90, 0}});
+    cache.receive({{0x603, 0}, io.us, 0, 1, 8, {246, 60, 128}});
+    cache.receive({{0x604, 0}, io.us, 0, 1, 8, {3, 251, 244, 1, 128, 0, 32, 55}});
+    cache.receive({{0x605, 0}, io.us, 0, 1, 8, {40}});
+    cache.receive({{0x607, 0}, io.us, 0, 1, 8, {0, 1, 77, 5, 90}});
+    command("010C", "41 0C 2E E0");
+    command("", "41 0C 2E E0");
+    command("010C050D", "008\r0: 41 0C 2E E0 05 82\r1: 0D 3C");
+    command("010B", "NO DATA");
+    command("221010", "62 10 10 01 2C");
+    command("010F", "41 0F 1E");
+    command("0111", "41 11 33");
+    command("0149", "41 49 80");
+    command("ATRV", "13.5V");
+    command("0142", "41 42 34 BC");
+    command("221001", "62 10 01 01 C2");
+    command("221005", "62 10 05 07 D0");
+    command("221007", "62 10 07 03 84");
+    command("22100F", "62 10 0F 03 E8");
+    command("22100B", "62 10 0B 00 01");
+    command("22100D", "62 10 0D 00 23");
+    command("222001", "62 20 01 04 D2");
+    command("222002", "NO DATA");
+    command("ATH1", "OK");
+    command("ATS0", "OK");
+    command("010C", "7E804410C2EE0");
+    command("ATCAF0", "OK");
+    command("02010C", "7E804410C2EE0000000");
+    command("ATCAF1", "OK");
+    command("ATCRA7E9", "OK");
+    command("010C", "NO DATA");
+    command("ATCRA", "OK");
+    command("ATH0", "OK");
+    command("ATS1", "OK");
+    command("ATSH7E0", "OK");
+    command("010C", "41 0C 2E E0");
+    command("03", "NO DATA");
+    assert(!source.sent);
+    mode = ElmMode::Hybrid;
+    command("010C", "41 0C 2E E0");
+    command("03", "43 00 00\r43 00 00");
+    assert(source.sent == 1);
+    mode = ElmMode::Physical;
+    command("01001", "41 00 00");
+    command("04", "NO DATA");
+    command("1003", "NO DATA");
+    command("220011", "NO DATA");
+    command("ATSH123", "OK");
+    command("0100", "NO DATA");
+    assert(source.sent == 2);
+    command(std::string(200, '1'), "?");
+    command("", "?");
+    command("xx", "?");
+    mode = ElmMode::Virtual;
+    command("ATSP6", "OK");
+    io.us += 250000;
+    command("010C", "NO DATA");
+    cache.receive({{0x600, 0}, io.us, 0, 2, 8, {0xb8, 11}});
+    cache.gap(0);
+    command("010C", "NO DATA");
+    puts("ELM virtual ECU, protocol state, Lua, hybrid and physical request restrictions passed");
+}
 static void wireless() {
     using namespace gw::capture;
     Buffer<256> ring;
@@ -457,6 +562,7 @@ int main() {
     assert(load(syntax, "error('not executed')", true));
     examples();
     emuBlack();
+    carScanner();
     expiry();
     loadTest();
     puts("gateway tests passed");

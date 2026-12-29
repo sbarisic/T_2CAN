@@ -150,6 +150,13 @@ struct Emu {
 };
 struct Runtime : Sink {
     Emu emu{};
+    struct Did {
+        uint16_t id;
+        int ref;
+        double scale;
+    } dids[16]{};
+    int ndid = 0;
+    bool readDid(uint16_t id, uint16_t &out);
     Port &io;
     Source source;
     std::recursive_mutex &lock;

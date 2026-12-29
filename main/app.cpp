@@ -1,4 +1,5 @@
 #include "system.hpp"
+#include "adapter.hpp"
 
 #include <algorithm>
 #include "driver/usb_serial_jtag.h"
@@ -21,6 +22,12 @@ TaskHandle_t dispatcher, worker;
 unsigned queuePeak = 0;
 struct External : Sink {
     Transport tp{*this};
+    // Temporary, disjoint from HTTP result history. Only one ELM worker issues queries.
+    struct Answer {
+        int len;
+        uint8_t bytes[MaxPdu];
+    } phone[8]{};
+    unsigned pending = 0;
     struct Result {
         uint32_t cmd;
         Key rx;
@@ -31,6 +38,15 @@ struct External : Sink {
     unsigned index = 0;
     bool output(Frame &f) override { return device.transmit(f, Source::Api); }
     void diagnostic(Link &l, const char *error, int n) override {
+        if (l.ref == -1) {
+            unsigned i = l.rx.id - 0x7e8;
+            auto &a = phone[i];
+            a.len = error ? 0 : n;
+            if (a.len)
+                memcpy(a.bytes, l.buf, n);
+            pending &= ~(1u << i);
+            return;
+        }
         Result &r = results[index++ % 12];
         r.cmd = l.command;
         r.rx = l.rx;
@@ -60,6 +76,7 @@ void dispatch(void *) {
             for (int i = 0; i < 2; i++) {
                 if (gaps & (1U << i)) {
                     captureGap(i);
+                    adapterGap(i);
                     if (live)
                         live->gap(i);
                     if (preview)
@@ -75,6 +92,7 @@ void dispatch(void *) {
             }
             if (has && !pausedForUpdate && frame.at > discardThrough[frame.key.bus]) {
                 device.log(Source::Active, "rx", "", &frame);
+                adapterRx(frame);
                 external->tp.receive(frame);
                 if (live)
                     live->receive(frame);
@@ -182,6 +200,76 @@ void usb(void *) {
     }
 }
 } // namespace
+void physicalQuery(Elm &elm, uint8_t bus, const uint8_t *request, int n, unsigned generation) {
+    auto &tp = external->tp;
+    auto &s = elm.settings;
+    const Key target{uint32_t(s.tx), bus, false};
+    auto cancel = [&]() {
+        for (auto &l : tp.links)
+            if (l.used && l.ref == -1)
+                l.used = false;
+        external->pending = 0;
+    };
+    auto busy = [&](Key k) { return tp.owns(k) || (live && live->owns(k)); };
+    const auto deadline = device.now() + Time(s.timeout) * 1000;
+    {
+        Guard g(core);
+        if (!adapterAllowed(generation) || !device.enabled(bus) || cfg.bitrate[bus] != 500000 ||
+            busy(target) || n < 1 || n > 7)
+            return;
+        for (int i = 0; i < 8; i++) {
+            Key tx{uint32_t(0x7e0 + i), bus, false}, rx{uint32_t(0x7e8 + i), bus, false};
+            external->phone[i].len = 0;
+            if ((s.tx != 0x7df && target.id != tx.id) || (s.rx >= 0 && s.rx != int(rx.id)))
+                continue;
+            if (busy(rx) || busy(tx)) {
+                cancel();
+                return;
+            }
+            auto l = tp.add(rx, tx, -1);
+            if (!l) {
+                cancel();
+                return;
+            }
+            l->once = l->awaiting = true;
+            l->deadline = deadline;
+            external->pending |= 1u << i;
+        }
+        if (!external->pending)
+            return;
+        Frame f{target, device.now(), ++nextCommand, 0, 8};
+        f.data[0] = n;
+        memcpy(f.data + 1, request, n);
+        if (!device.transmit(f, Source::Api)) {
+            cancel();
+            return;
+        }
+    }
+    for (;;) {
+        vTaskDelay(1);
+        Guard g(core);
+        if (!adapterAllowed(generation) || !device.enabled(bus)) {
+            cancel();
+            return;
+        }
+        auto now = device.now();
+        bool receiving = false;
+        for (auto &l : tp.links)
+            if (l.used && l.ref == -1 && l.receiving)
+                receiving = true;
+        if (!external->pending || (now >= deadline && (!receiving || now >= deadline + 1000000))) {
+            cancel();
+            break;
+        }
+    }
+    // No responder links remain, so the dispatcher cannot modify the answers.
+    for (int i = 0; i < 8; i++) {
+        auto &a = external->phone[i];
+        if (a.len && (a.bytes[0] == request[0] + 0x40 ||
+                      (a.len >= 3 && a.bytes[0] == 0x7f && a.bytes[1] == request[0])))
+            elm.response(0x7e8 + i, a.bytes, a.len);
+    }
+}
 bool Device::reserved(Key k) const {
     return external->tp.owns(k);
 }
@@ -270,6 +358,15 @@ cJSON *api(const char *action, cJSON *body, const char *&err) {
         err = msg;
         return nullptr;
     };
+    if (is("elm-sensors")) {
+        extern const char sensors[] asm("_binary_emu_black_csv_start");
+        return cJSON_CreateString(sensors);
+    }
+    if (is("elm")) {
+        if (!configureAdapter(body, err))
+            return nullptr;
+        return adapterStatus();
+    }
     if (is("events")) {
         uint32_t cursor = val(body, "cursor", 0);
         if (cursor > logHead())
@@ -294,6 +391,7 @@ cJSON *api(const char *action, cJSON *body, const char *&err) {
         cJSON_AddNumberToObject(o, "retries", cfg.retries);
         cJSON_AddNumberToObject(o, "delay", cfg.delay);
         captureStatus(o);
+        cJSON_AddItemToObject(o, "elm", adapterStatus());
         cJSON_AddBoolToObject(o, "external", cfg.external);
         auto *b = cJSON_AddArrayToObject(o, "buses");
         for (int i = 0; i < 2; i++) {
@@ -453,6 +551,7 @@ extern "C" void app_main() {
         xTaskCreatePinnedToCore(scripts, "lua", 20480, nullptr, 7, &worker, 1) == pdPASS ? ESP_OK : ESP_FAIL);
     xTaskCreate(usb, "provision", 5120, nullptr, 3, nullptr);
     setupNetwork();
+    setupAdapter();
     confirmFirmware();
     if (*cfg.verifier)
         resumeGateway();

@@ -84,6 +84,45 @@ static void activeOnly(lua_State *L) {
     if (self(L).assembling)
         luaL_error(L, "cannot transmit at initialization");
 }
+static int registerPid(lua_State *L) {
+    auto &r = self(L);
+    initOnly(L);
+    number(L, 1, 0x22, 0x22);
+    int id = number(L, 2, 0x2000, 0x2fff);
+    if (r.ndid >= 16)
+        return luaL_error(L, "PID limit");
+    for (int i = 0; i < r.ndid; ++i)
+        if (r.dids[i].id == id)
+            return luaL_error(L, "duplicate PID");
+    if (strcmp(luaL_optstring(L, 4, "u16"), "u16"))
+        return luaL_error(L, "expected u16");
+    double scale = luaL_optnumber(L, 5, 1);
+    if (!(scale > 0 && scale <= 1000000))
+        return luaL_error(L, "invalid PID scale");
+    int callback = ref(L, 3);
+    r.dids[r.ndid++] = {uint16_t(id), callback, scale};
+    return 0;
+}
+bool Runtime::readDid(uint16_t id, uint16_t &out) {
+    if (!L || failed || assembling)
+        return false;
+    for (int i = 0; i < ndid; ++i) {
+        auto &d = dids[i];
+        if (d.id != id)
+            continue;
+        lua_rawgeti(L, LUA_REGISTRYINDEX, d.ref);
+        if (!call(0, 1))
+            return false;
+        int valid = 0;
+        double value = lua_tonumberx(L, -1, &valid) * d.scale;
+        lua_pop(L, 1);
+        if (!valid || !(value >= 0 && value < 65535.5))
+            return false;
+        out = uint16_t(value + 0.5);
+        return true;
+    }
+    return false;
+}
 static int watch(lua_State *L) {
     auto &r = self(L);
     initOnly(L);
@@ -364,6 +403,10 @@ static int boot(lua_State *L) {
     lua_pushinteger(L, 1);
     lua_setglobal(L, "CAN_B");
     Emu::install(L);
+    lua_newtable(L);
+    lua_pushcfunction(L, registerPid);
+    lua_setfield(L, -2, "pid");
+    lua_setglobal(L, "obd");
     static const luaL_Reg can[] = {{"on_gap", onGap},  {"subscribe", subscribe}, {"watch", watch},
                                    {"latest", latest}, {"send", send},           {"periodic", periodic},
                                    {"update", update}, {"fallback", fallback},   {nullptr, nullptr}};

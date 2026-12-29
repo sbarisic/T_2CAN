@@ -24,6 +24,17 @@ const { chromium } = require("playwright"),
       retries: 2,
       delay: 3,
       ssid: "Workshop",
+      elm: {
+        enabled: false,
+        mode: "virtual",
+        wifi: true,
+        ble: true,
+        version: 3,
+        base: 0x600,
+        bus: 0,
+        ttl: 250,
+        commands: 0,
+      },
     };
     const saved = [];
     await page.route("**/*", (r) => {
@@ -35,6 +46,12 @@ const { chromium } = require("playwright"),
           contentType: "text/html; charset=utf-8",
           body: fs.readFileSync("web/index.html"),
         });
+      if (action === "elm") {
+        Object.assign(state.elm, r.request().postDataJSON(), { remaining: 3600 });
+        return r.fulfill({ json: state.elm });
+      }
+      if (action === "elm-sensors")
+        return r.fulfill({ json: fs.readFileSync("examples/car-scanner/emu-black.csv", "utf8") });
       if (action === "save") {
         saved.push(r.request().postDataJSON().files);
         state.revision++;
@@ -121,6 +138,24 @@ const { chromium } = require("playwright"),
       }
     }
     await page.setViewportSize({ width: 1380, height: 940 });
+    await page.click("[data-tab=settings]");
+    await page.selectOption("#elmMode", "hybrid");
+    assert.ok(await page.isDisabled("#elmPersist"));
+    await page.selectOption("#elmMode", "virtual");
+    await page.click("#elmStart");
+    await page.waitForFunction(() => document.getElementById("elmState").textContent === "60 min left");
+    assert.equal(state.elm.base, 1536);
+    assert.ok(state.elm.wifi && state.elm.ble && !state.elm.allowPhysical);
+    await page.click("#elmStop");
+    await page.waitForFunction(() => document.getElementById("elmState").textContent === "Off");
+    const [sensors] = await Promise.all([page.waitForEvent("download"), page.click("#elmCsv")]);
+    assert.equal(
+      fs
+        .readFileSync(await sensors.path(), "utf8")
+        .trim()
+        .split(/\r?\n/).length,
+      17,
+    );
     await page.click("[data-tab=monitor]");
     await page.click("#record");
     await page.waitForFunction(() => document.getElementById("captureState").textContent === "Recording");

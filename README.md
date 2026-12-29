@@ -2,7 +2,7 @@
 
 Turn a [LILYGO T-2CAN H784](https://wiki.lilygo.cc/products/industrial-series/t-2can/) into a dual-channel Classic CAN recorder and programmable gateway. Capture both buses over Wi-Fi, inspect frames in a browser, or run a Lua project on the ESP32-S3 to translate selected messages between buses. Saved projects start without waiting for Wi-Fi.
 
-**Firmware 2.3.0 · Bench release.** Both buses default to listen-only at 500 kbit/s. The firmware forwards nothing automatically. Full-load capture on two physical buses and vehicle-specific dashboard messages still need [qualification](docs/validation.md#remaining-qualification).
+**Firmware 2.4.1 · Bench release.** Both buses default to listen-only at 500 kbit/s. The firmware forwards nothing automatically. Full-load capture on two physical buses and vehicle-specific dashboard messages still need [qualification](docs/validation.md#remaining-qualification).
 
 [First installation](docs/updates.md#usb-installation) · [Wireless capture](docs/wireless.md) · [Lua and HTTPS API](docs/api.md) · [EMU Black channels](docs/emu-black.md) · [Bench results](docs/validation.md)
 
@@ -18,6 +18,7 @@ Turn a [LILYGO T-2CAN H784](https://wiki.lilygo.cc/products/industrial-series/t-
 | Build a desktop analyzer | Subscribe to [`/capture`](docs/wireless.md) for timestamped binary batches, filters, gap reports and cursor recovery. A .NET 10 recorder is included. |
 | Translate messages | Use [Lua 5.4](docs/api.md) subscriptions, latest values, timed callbacks and periodic outputs with freshness checks. |
 | Read an EMU Black | The [native V2/V3 decoder](docs/emu-black.md) caches the eight standard frames and exposes scaled values to Lua. |
+| Display gauges on Android | Use [Car Scanner over BLE or Wi-Fi](docs/elm327.md) with EMU Black broadcast data or standard OBD-II queries. |
 | Run diagnostics | Use native ISO-TP for physical requests, functional OBD queries and scripted responders. |
 | Maintain a board | Configure Wi-Fi and bus rates, edit multi-file projects and install or roll back firmware over HTTPS. |
 
@@ -29,6 +30,12 @@ For a blank board, [build the firmware](#build-and-test-on-windows) and follow t
 2. **Verify and claim the board.** Match the certificate SHA-256 fingerprint against the USB `fingerprint` command or the output from provisioning. The first visitor sets the administrator password, so use a trusted network. Sign in with that password. The Wi-Fi setup key only controls access to the fallback network.
 3. **Check the interfaces.** In **Settings**, match each bus bitrate to the hardware and keep both interfaces in **Listen only** for passive monitoring. Saving settings reboots the board. Confirm both status cards show the expected rates and modes.
 4. **Record.** Under **CAN & diagnostics → Wireless CAN**, select **Both buses**, then **Start recording**. Stop and choose **Save CSV** before leaving the page. A browser recording holds up to 100,000 records. Starting a recording leaves running Lua jobs and transmit permissions unchanged.
+
+### Car Scanner on Android
+
+In **Settings → Car Scanner · ELM327**, select **Virtual ECU · EMU Black**, match the channel, ECU version and base ID to your stream, then choose **Enable for 1 hour**. This mode works in listen-only. In Car Scanner, use the generic OBD-II profile and select Bluetooth LE device `T2CAN-OBD` or Wi-Fi at the board address on TCP port `35000`.
+
+The adapter is off by default. ELM clients connect without authentication. Use a trusted environment. See the [phone setup guide](docs/elm327.md) for additional gauges, Lua sensors, physical queries and startup options.
 
 ### Desktop capture
 
@@ -92,6 +99,8 @@ The same application works across provisioned H784 boards. Each board has its ow
 ## Build and test on Windows
 
 Use ESP-IDF **v6.0.2** with the ESP32-S3 toolchain, its Python environment and CMake. The build verifies the bundled [Lua 5.4.8](https://www.lua.org/ftp/) and [cJSON 1.7.19](https://github.com/DaveGamble/cJSON/releases/tag/v1.7.19) source archives by SHA-256. It embeds the web app, including Lua syntax highlighting, for offline operation.
+
+If upgrading a development checkout from 2.3 or earlier, check the ignored `sdkconfig` before building. An existing configuration can override the new NimBLE settings. Back up your local configuration outside the checkout and move it aside so ESP-IDF regenerates it from [sdkconfig.defaults](sdkconfig.defaults). Reapply any board-specific changes you need. This step only applies to building from source.
 
 ```powershell
 # Adjust the ESP-IDF location to match your installation

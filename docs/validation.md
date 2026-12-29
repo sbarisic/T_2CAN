@@ -2,9 +2,21 @@
 
 **Scope** — development firmware on one isolated ESP32-S3 H784. No vehicle, ECU, dashboard, separate CAN peer or single-wire interface participated.
 
+## H784.1-2.4.1 ELM327 over BLE and Wi-Fi
+
+**Installed release** — `build/t2can.bin`, 1,421,664 bytes. SHA-256 `395B650C1FD835E2D5895621914698A230E38160A48C60DFD699322FBE126A53`. Build ID begins `4BBF34E938`.
+
+The isolated H784 installed 2.4.1 in slot 2 over certificate-pinned HTTPS. The previous slot contains 2.4.0, which rejected the first BLE write on this Windows central. Version 2.4.1 also registers the connection when the central subscribes. After reboot, login, served editor bytes, settings, running revision 14 and all three saved project digests matched the pre-update checks.
+
+- The [device test](../tests/elm_device.py) used a Windows BLE central and TCP port 35000 simultaneously. The board processed 45 commands. It advertised FFF0, accepted FFF2 writes with and without response and delivered multi-part FFF1 notifications. Each transport retained its own protocol and formatting. Tests covered fragmented commands, batched commands, discovery bitmaps and missing sensor values.
+- The API rejected physical and hybrid requests on listen-only buses, invalid options and automatic startup with Lua callbacks. The embedded sensor CSV matched the repository file. After disabling ELM the listener, advertiser and both clients were inactive. Both CAN controllers remained ready at 500 kbit/s in listen-only mode with unchanged TX counts.
+- Host tests covered simulated EMU readings, expiry, Lua callbacks, multi-frame formatting and request restrictions. Chromium used a simulated gateway for the settings panel and CSV download. Android Car Scanner, CSV import, startup after power cycling and physical ECU replies remain unverified.
+
+To repeat on an isolated board, start with ELM off, both buses quiet and listen-only, no preview and no active capture. Use a PC with Bluetooth LE, Python and Bleak. Run `python tests/elm_device.py BOARD_IP --cert PATH_TO_PUBLIC_CERT` from the repository root. The test prompts for the administrator password and temporarily exposes the virtual adapter on both radios.
+
 ## H784.1-2.3.0 wireless CAN
 
-**Installed release** — `build/t2can.bin`, 1,194,096 bytes. SHA-256 `D5FF90907B99A20C50FC4EE792EAD6EFD261E364C05FF084C5FD12A46E5A8193`. Build ID begins `23DC809DAA`.
+**Previous release** — `build/t2can.bin`, 1,194,096 bytes. SHA-256 `D5FF90907B99A20C50FC4EE792EAD6EFD261E364C05FF084C5FD12A46E5A8193`. Build ID begins `23DC809DAA`.
 
 The isolated board installed v2.3.0 over pinned HTTPS. After reboot, authentication, web assets, configuration, running revision 14 and all retained project hashes matched the pre-update checks. Both controllers remained ready and listen-only at 500 kbit/s. Firmware 2.2.0 remained available for rollback.
 
