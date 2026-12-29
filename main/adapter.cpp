@@ -3,6 +3,8 @@
 #include "ble.h"
 #include "lwip/sockets.h"
 #include "nvs.h"
+#include "esp_heap_caps.h"
+#include "esp_random.h"
 #include <algorithm>
 #include <cerrno>
 
@@ -16,11 +18,46 @@ struct Options {
 Options options;
 Emu cache;
 unsigned generation = 1;
-Time expires = 0;
+constexpr unsigned monitorDepth = 512;
+Frame *monitorFrames;
+uint32_t monitorHead = 0, monitorGaps = 0;
 nvs_handle_t store;
+struct ProtocolMemory {
+    uint8_t value = 0, stored = 0;
+    Time due = 0;
+    void change(int v) {
+        if (value != v) {
+            value = v;
+            due = device.now() + 5000000;
+        }
+    }
+    void flush(const char *key) {
+        if (value == stored || !store || device.now() < due)
+            return;
+        if (nvs_set_u8(store, key, value) == ESP_OK && nvs_commit(store) == ESP_OK)
+            stored = value;
+        due = device.now() + 60000000;
+    }
+};
+ProtocolMemory protocols[2];
+Time expires = 0;
+
 bool bootEnabled = false;
 std::atomic<bool> listening{}, advertising{}, tcpClient{};
 std::atomic<unsigned> transactions{};
+// Only the adapter task publishes records. The HTTPS handler copies one at a
+// time so JSON encoding never blocks the radio or CAN dispatcher.
+constexpr unsigned logDepth = 128;
+struct Record {
+    Time at, elapsed;
+    unsigned session, length, rxSize, adaptive, wait;
+    bool ble, sent, allowLong;
+    uint8_t rx[128];
+    char tx[sizeof(Elm::output)];
+};
+Record *records;
+std::recursive_mutex traceMutex;
+unsigned traceHead = 0, traceId = 0, connectionId = 0;
 bool valid(const Options &o) {
     return o.bus < 2 && o.base <= 0x7f8 && o.ttl && o.ttl <= 60000 && (o.version == 2 || o.version == 3) &&
            (o.ble || o.wifi) && o.ble <= 1 && o.wifi <= 1 && o.persist <= 1 && o.dbc <= 1 && o.lua <= 1 &&
@@ -46,6 +83,12 @@ bool openNow() {
 struct SourceImpl : ElmSource {
     unsigned epoch = 0;
     Options settings;
+    int radio = 0;
+    int rate() const override { return cfg.bitrate[settings.bus]; }
+    bool silent() const override { return cfg.listen[settings.bus]; }
+    bool counters(int &tx, int &rx) override { return canCounters(settings.bus, tx, rx); }
+    int recall() const override { return protocols[radio].value; }
+    void remember(int value) override { protocols[radio].change(value); }
     bool custom(uint16_t did, uint16_t &out) override {
         if (!settings.lua)
             return false;
@@ -84,15 +127,99 @@ bool sendTcp(int fd, const char *p, int n) {
 struct Session {
     Elm parser;
     Time idle = 0;
-    void reset() {
-        parser = Elm{};
+    unsigned id = 0, received = 0;
+    uint8_t raw[128]{};
+    void log(Time at, bool ble, bool sent) {
+        if (records) {
+            Guard g(traceMutex);
+            auto &r = records[traceHead++ % logDepth];
+            r.at = at;
+            r.elapsed = device.now() - at;
+            r.session = id;
+            r.ble = ble;
+            r.sent = sent;
+            r.rxSize = received;
+            r.length = parser.size;
+            r.adaptive = parser.settings.adaptive;
+            r.wait = parser.settings.waitMs();
+            r.allowLong = parser.settings.allowLong;
+            memcpy(r.rx, raw, std::min<size_t>(received, sizeof raw));
+            memcpy(r.tx, parser.output, parser.size + 1);
+        }
+        received = 0;
+    }
+    uint32_t cursor = 0, gaps = 0;
+    bool send(int fd, uint32_t ble) {
+        return !parser.size || (ble ? obd_ble_write(ble, parser.output, parser.size)
+                                    : sendTcp(fd, parser.output, parser.size));
+    }
+    // Drain bounded batches to keep stop commands and the other radio responsive.
+    bool stream(SourceImpl &src, int fd, uint32_t ble, bool &busy) {
+        if (!parser.monitoring)
+            return true;
+        parser.size = 0;
+        parser.output[0] = 0;
+        for (int i = 0; i < 32; ++i) {
+            Frame f;
+            {
+                Guard g(core);
+                if (!adapterAllowed(src.epoch))
+                    return false;
+                if (gaps != monitorGaps || monitorHead - cursor > monitorDepth) {
+                    parser.stopMonitor(true);
+                    break;
+                }
+                if (cursor == monitorHead)
+                    break;
+                f = monitorFrames[cursor++ % monitorDepth];
+            }
+            parser.monitorFrame(f);
+            if (parser.size >= (ble ? 120U : 900U))
+                break;
+        }
+        idle = device.now() + 90000000;
+        if (!parser.size)
+            return true;
+        busy = true;
+        const bool ok = send(fd, ble);
+        if (!parser.monitoring)
+            log(device.now(), ble != 0, ok);
+        return ok;
+    }
+    void reset(SourceImpl &src, bool ble) {
+        src.radio = ble;
+        received = 0;
+        id = ++connectionId;
+        parser.reset(src);
         idle = device.now() + 90000000;
     }
     bool process(SourceImpl &src, int fd, uint32_t ble, uint8_t *bytes, int n) {
         idle = device.now() + 90000000;
+        src.radio = ble != 0;
         for (int i = 0; i < n; ++i) {
+            if (parser.monitoring) {
+                if (parser.skipLf && bytes[i] == '\n') {
+                    parser.skipLf = false;
+                    continue;
+                }
+                const Time at = device.now();
+                raw[0] = bytes[i];
+                received = 1;
+                parser.settings.activity = at;
+                parser.stopMonitor();
+                bool ok = send(fd, ble);
+                log(at, ble != 0, ok);
+                if (!ok)
+                    return false;
+                continue;
+            }
+            if (received < sizeof raw)
+                raw[received] = bytes[i];
+            if (received != UINT_MAX)
+                ++received;
             if (!parser.feed(bytes[i]))
                 continue;
+            const Time at = device.now();
             Emu copy;
             {
                 Guard g(core);
@@ -104,10 +231,14 @@ struct Session {
             if (!adapterAllowed(src.epoch))
                 return false;
             transactions++;
-            if (ble) {
-                if (!obd_ble_write(ble, parser.output, parser.size))
-                    return false;
-            } else if (!sendTcp(fd, parser.output, parser.size))
+            if (parser.monitoring) {
+                Guard g(core);
+                cursor = monitorHead;
+                gaps = monitorGaps;
+            }
+            const bool sent = send(fd, ble);
+            log(at, ble != 0, sent);
+            if (!sent)
                 return false;
         }
         return true;
@@ -152,6 +283,8 @@ void worker(void *) {
             running = on;
             nextTry = 0;
         }
+        protocols[0].flush("elmTcp");
+        protocols[1].flush("elmBle");
         if (!on) {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
@@ -174,7 +307,7 @@ void worker(void *) {
                     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof yes);
                     client = fd;
                     tcpClient = true;
-                    tcp->reset();
+                    tcp->reset(src, false);
                 }
             }
         }
@@ -188,11 +321,13 @@ void worker(void *) {
                     disconnect();
             } else if (!n || (errno != EWOULDBLOCK && errno != EAGAIN) || now >= tcp->idle)
                 disconnect();
+            if (client >= 0 && !tcp->stream(src, client, 0, busy))
+                disconnect();
         }
         if (src.settings.ble) {
             uint32_t session = obd_ble_session();
             if (session != previous) {
-                radio->reset();
+                radio->reset(src, true);
                 previous = session;
             }
             if (session) {
@@ -200,7 +335,8 @@ void worker(void *) {
                 int n = obd_ble_read(session, bytes);
                 if (n > 0)
                     busy = true;
-                if ((n > 0 && !radio->process(src, -1, session, bytes, n)) || now >= radio->idle)
+                if ((n > 0 && !radio->process(src, -1, session, bytes, n)) || now >= radio->idle ||
+                    !radio->stream(src, -1, session, busy))
                     obd_ble_drop();
             } else
                 advertising = obd_ble_advertise(true);
@@ -214,11 +350,15 @@ bool adapterAllowed(unsigned epoch) {
     return epoch == generation && openNow();
 }
 void adapterRx(const Frame &f) {
-    if (f.key.bus == cache.bus && openNow())
+    if (f.key.bus == cache.bus && openNow()) {
         cache.receive(f);
+        monitorFrames[monitorHead++ % monitorDepth] = f;
+    }
 }
 void adapterGap(int bus) {
     cache.gap(bus);
+    if (bus == cache.bus)
+        ++monitorGaps;
 }
 bool configureAdapter(cJSON *b, const char *&err) {
     Options o;
@@ -264,9 +404,9 @@ bool configureAdapter(cJSON *b, const char *&err) {
             return error("select Wi-Fi or BLE, automatic startup requires native virtual mode");
         if (o.ble && !obd_ble_ready())
             return error("BLE is not ready");
-        if (o.mode != ElmMode::Virtual &&
-            (!flag(b, "allowPhysical") || !device.enabled(o.bus) || cfg.bitrate[o.bus] != 500000))
-            return error("physical queries require explicit permission and an active 500 kbit/s bus");
+        if (o.mode != ElmMode::Virtual && (!flag(b, "allowPhysical") || !device.enabled(o.bus) ||
+                                           (cfg.bitrate[o.bus] != 500000 && cfg.bitrate[o.bus] != 250000)))
+            return error("physical queries require explicit permission and an active 250 or 500 kbit/s bus");
     }
     if (o.persist || bootEnabled) {
         if (!store || nvs_set_blob(store, "elm1", &o, sizeof o) != ESP_OK || nvs_commit(store) != ESP_OK)
@@ -311,7 +451,74 @@ cJSON *adapterStatus() {
     cJSON_AddBoolToObject(s, "bleSubscribed", obd_ble_subscribed());
     return s;
 }
+cJSON *adapterLog(cJSON *b, const char *&err) {
+    auto clear = cJSON_GetObjectItemCaseSensitive(b, "clear");
+    auto cursor = cJSON_GetObjectItemCaseSensitive(b, "cursor");
+    auto epoch = cJSON_GetObjectItemCaseSensitive(b, "epoch");
+    if (!records || (clear && !cJSON_IsBool(clear)) ||
+        (cursor && (!cJSON_IsNumber(cursor) || cursor->valuedouble < 0 || cursor->valuedouble > UINT_MAX ||
+                    cursor->valuedouble != unsigned(cursor->valuedouble))) ||
+        (epoch && !cJSON_IsNumber(epoch))) {
+        err = records ? "invalid ELM log options" : "ELM log unavailable";
+        return nullptr;
+    }
+    unsigned next = cursor ? unsigned(cursor->valuedouble) : 0, end, generationId, lost = 0;
+    {
+        Guard g(traceMutex);
+        if (cJSON_IsTrue(clear)) {
+            traceHead = 0;
+            ++traceId;
+        }
+        generationId = traceId;
+        end = traceHead;
+        if ((epoch && epoch->valuedouble != traceId) || next > end)
+            next = 0;
+        if (end - next > logDepth) {
+            lost = end - next - logDepth;
+            next = end - logDepth;
+        }
+    }
+    auto out = cJSON_CreateObject();
+    auto rows = cJSON_AddArrayToObject(out, "rows");
+    unsigned bytes = 0;
+    for (unsigned count = 0; next < end && count < 64 && bytes < 12000; ++count) {
+        Record r;
+        {
+            Guard g(traceMutex);
+            if (generationId != traceId || traceHead - next > logDepth)
+                break;
+            r = records[next % logDepth];
+        }
+        auto item = cJSON_CreateObject();
+        cJSON_AddItemToArray(rows, item);
+        cJSON_AddNumberToObject(item, "seq", ++next);
+        cJSON_AddNumberToObject(item, "session", r.session);
+        cJSON_AddStringToObject(item, "transport", r.ble ? "BLE" : "TCP");
+        cJSON_AddNumberToObject(item, "atUs", r.at);
+        cJSON_AddNumberToObject(item, "elapsedUs", r.elapsed);
+        cJSON_AddBoolToObject(item, "sent", r.sent);
+        cJSON_AddNumberToObject(item, "adaptive", r.adaptive);
+        cJSON_AddNumberToObject(item, "waitMs", r.wait);
+        cJSON_AddBoolToObject(item, "allowLong", r.allowLong);
+        // Hex keeps even invalid UTF-8, NULs and CR/LF boundaries unambiguous.
+        char hexRx[2 * sizeof r.rx + 1];
+        hex(r.rx, std::min<size_t>(sizeof r.rx, r.rxSize), hexRx);
+        cJSON_AddStringToObject(item, "rxHex", hexRx);
+        cJSON_AddNumberToObject(item, "rxBytes", r.rxSize);
+        cJSON_AddStringToObject(item, "tx", r.tx);
+        bytes += strlen(hexRx) + r.length;
+    }
+    cJSON_AddNumberToObject(out, "epoch", generationId);
+    cJSON_AddNumberToObject(out, "cursor", next);
+    cJSON_AddNumberToObject(out, "head", end);
+    cJSON_AddNumberToObject(out, "lost", lost);
+    return out;
+}
 void setupAdapter() {
+    monitorFrames = new Frame[monitorDepth];
+    traceId = esp_random();
+    records = static_cast<Record *>(
+        heap_caps_calloc(logDepth, sizeof(Record), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     Options saved;
     size_t len = sizeof saved;
     if (nvs_open_from_partition("gwcfg", "device", NVS_READWRITE, &store) == ESP_OK &&
@@ -320,6 +527,12 @@ void setupAdapter() {
         bootEnabled = true;
         apply(saved, true);
     }
+    if (store)
+        for (int i = 0; i < 2; ++i) {
+            uint8_t value = 0;
+            if (nvs_get_u8(store, i ? "elmBle" : "elmTcp", &value) == ESP_OK)
+                protocols[i].value = protocols[i].stored = value;
+        }
     if (!obd_ble_init())
         ESP_LOGE("OBD", "BLE unavailable");
     ESP_ERROR_CHECK(xTaskCreate(worker, "elm", 16384, nullptr, 5, nullptr) == pdPASS ? ESP_OK : ESP_FAIL);

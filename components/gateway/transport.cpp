@@ -82,6 +82,7 @@ void Transport::receive(const Frame &f) {
                 finish(l, "invalid single frame");
                 return;
             }
+            l.firstAt = f.at;
             memcpy(l.buf, d + 1, arg);
             finish(l, nullptr, arg);
             return;
@@ -96,6 +97,7 @@ void Transport::receive(const Frame &f) {
                 finish(l, "unsupported PDU length");
                 return;
             }
+            l.firstAt = f.at;
             l.receiving = true;
             l.len = n;
             l.sn = 1;
@@ -165,8 +167,11 @@ void Transport::tick(Time now) {
         l.deadline = now + l.timeout;
         if (l.pos == l.len) {
             l.len = l.pos = 0;
+            l.sentAt = now;
             if (!l.awaiting)
                 finish(l, nullptr, 0);
+            else if (l.replyWait)
+                l.deadline = now + l.replyWait;
         } else if (l.block && !--l.block)
             l.waitingFC = true;
     }

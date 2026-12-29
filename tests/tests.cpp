@@ -73,6 +73,19 @@ static void iso() {
             assert(b.received == data && a.err.empty() && b.err.empty());
         }
         uint8_t d[8]{};
+        A->replyWait = 40000;
+        assert(tx.send(*A, d, 8, 0, true));
+        tx.tick(0);
+        assert(A->waitingFC && A->deadline == 1000000);
+        tx.receive({p, 51000, 0, 0, 8, {0x30, 0, 0}});
+        tx.tick(52000);
+        assert(A->sentAt == 52000 && A->deadline == 92000 && !A->len);
+        tx.receive({p, 72000, 0, 0, 8, {0x10, 8, 1, 2, 3, 4, 5, 6}});
+        assert(A->firstAt == 72000 && A->receiving && A->deadline == 1072000);
+        tx.tick(73000);
+        tx.receive({p, 94000, 0, 0, 8, {0x21, 7, 8}});
+        assert(!A->busy() && a.received.size() == 8);
+        a.frames.clear();
         assert(tx.send(*A, d, 8, 0, true));
         tx.tick(0);
         tx.tick(1000001);
@@ -400,6 +413,37 @@ static void carScanner() {
     command("ATZ", "ATZ\rELM327 v1.5");
     command("ate0", "ate0\rOK");
     command("\nATL0", "OK");
+    auto &timing = elm.settings;
+    assert(timing.adaptive == 1 && timing.waitMs() == 200 && !timing.allowLong);
+    command("ATAT0", "OK");
+    timing.observe(1000);
+    assert(timing.adaptive == 0 && timing.waitMs() == 200);
+    command("AT AT1", "OK");
+    timing.observe(10000);
+    assert(timing.adaptive == 1 && timing.waitMs() == 40);
+    timing.observe(50000);
+    assert(timing.waitMs() == 120);
+    timing.observe(1000);
+    assert(timing.waitMs() == 100);
+    timing.observe(-1);
+    assert(timing.waitMs() == 200);
+    command("ATAT2", "OK");
+    timing.observe(10000);
+    assert(timing.waitMs() == 23);
+    command("ATST04", "OK");
+    timing.observe(80000);
+    assert(timing.waitMs() == 16);
+    command("ATST00", "OK");
+    assert(timing.waitMs() == 200);
+    timing.observe(22000);
+    command("ATSH7E0", "OK");
+    assert(timing.waitMs() == 200);
+    command("ATAT3", "?");
+    command("AT AL", "OK");
+    assert(timing.allowLong);
+    command("ATD", "OK");
+    assert(!timing.allowLong && timing.adaptive == 1 && timing.waitMs() == 200);
+    command("ATE0", "ATE0\rOK");
     command("ATSP0", "OK");
     command("ATDPN", "A6");
     command("01 00 1", "41 00 08 3E 80 01");
@@ -415,6 +459,12 @@ static void carScanner() {
     command("010C", "41 0C 2E E0");
     command("", "41 0C 2E E0");
     command("010C050D", "008\r0: 41 0C 2E E0 05 82\r1: 0D 3C");
+    command("010C050D0F110E0C", "?");
+    command("ATAL", "OK");
+    command("010C050D0F110E0C", "011\r0: 41 0C 2E E0 05 82\r1: 0D 3C 0F 1E 11 33 0E\r2: 76 0C 2E E0");
+    command("010C050D0F110E0C05", "?");
+    command("ATNL", "OK");
+    command("010C050D0F110E0C", "?");
     command("010B", "NO DATA");
     command("221010", "62 10 10 01 2C");
     command("010F", "41 0F 1E");
@@ -457,6 +507,26 @@ static void carScanner() {
     command("ATSH123", "OK");
     command("0100", "NO DATA");
     assert(source.sent == 2);
+    command("ATSP6", "OK");
+    command("ATAL", "OK");
+    command("010C050D0F110E0C", "NO DATA"); // No segmented functional broadcasts
+    command("ATSH7E0", "OK");
+    command("010C050D0F110E0C1", "41 00 00");
+    command("0400000000000000", "NO DATA");
+    command("ATNL", "OK");
+    command("010C050D0F110E0C", "?");
+    assert(source.sent == 3);
+    // One maximum PDU rendered with CAN headers and spaces exceeds 4 KiB.
+    uint8_t large[MaxPdu]{};
+    for (bool allow : {false, true}) {
+        Elm session;
+        session.settings.headers = true;
+        session.settings.allowLong = allow;
+        session.response(0x7e8, large, sizeof large);
+        assert(session.full != allow);
+        if (allow)
+            assert(session.size > 4096 && session.size < sizeof session.output);
+    }
     command(std::string(200, '1'), "?");
     command("", "?");
     command("xx", "?");
@@ -468,6 +538,217 @@ static void carScanner() {
     cache.gap(0);
     command("010C", "NO DATA");
     puts("ELM virtual ECU, protocol state, Lua, hybrid and physical request restrictions passed");
+}
+static void elmCan() {
+    struct Source : ElmSource {
+        int saved = 0, rateValue = 500000;
+        bool passive = true;
+        int calls = 0;
+        bool custom(uint16_t, uint16_t &) override { return false; }
+        bool counters(int &t, int &r) override {
+            t = 0x9a;
+            r = 3;
+            return true;
+        }
+        void query(Elm &, const uint8_t *, int) override { calls++; }
+        void remember(int value) override { saved = value; }
+        int recall() const override { return saved; }
+        int rate() const override { return rateValue; }
+        bool silent() const override { return passive; }
+    } src;
+    Elm elm;
+    auto &c = elm.settings;
+    auto run = [&](std::string text, const char *reply = "OK", ElmMode mode = ElmMode::Virtual) {
+        for (char b : text)
+            assert(!elm.feed(b));
+        assert(elm.feed('\r'));
+        elm.execute(src, {}, 1000000, mode);
+        std::string expected = reply ? (*reply ? std::string(reply) + "\r\r>" : "\r>") : "";
+        if (expected != elm.output)
+            printf("Unexpected result for %s: %s\n", text.c_str(), elm.output);
+        assert(expected == elm.output);
+    };
+    run("ATE0", "ATE0\rOK");
+    run("ATCS", "T:9A R:03");
+    run("ATSP7");
+    run("ATDPN", "7");
+    run("ATDP", "ISO 15765-4 (CAN 29/500)");
+    run("ATH1");
+    run("0100", "18 DA F1 10 06 41 00 08 3E 80 01");
+    run("ATSH18DA10F1");
+    run("ATD1");
+    run("ATS0");
+    run("0100", "18DAF1108064100083E8001");
+    run("ATV1");
+    run("0100", "18DAF1107064100083E8001");
+    run("ATIA", "Y");
+    run("ATPC");
+    run("ATIA", "N");
+    run("ATCP19");
+    run("ATSHDA10F1");
+    run("ATTAF9");
+    run("ATSHDA10F9");
+    run("ATCEA04");
+    run("ATCERF2");
+    run("0100", "19DAF9108F2064100083E8001");
+    run("ATCRA19DAF91X");
+    run("ATFT11");
+    run("0100", "NO DATA");
+    run("ATFT10");
+    run("ATRAF9");
+    run("0100", "19DAF9108F2064100083E8001");
+    run("ATSR70");
+    run("0100", "NO DATA");
+    run("ATAR");
+    run("ATFT");
+    run("ATCEA");
+    run("ATD0");
+    run("ATV0");
+    run("ATCF19DAF911");
+    run("ATCM1FFFFFFF");
+    run("0100", "NO DATA");
+    run("ATCM1FFFFFF0");
+    run("0100", "19DAF910064100083E8001");
+    run("ATCRA");
+    run("ATR0", "OK");
+    run("0100", "");
+    run("ATR1");
+    run("ATTP9");
+    run("ATDP", "ISO 15765-4 (CAN 29/250)");
+    run("0100", "CAN ERROR", ElmMode::Physical);
+    assert(src.calls == 0 && src.saved == 7);
+    run("ATWS", "ELM327 v1.5");
+    run("ATE0", "ATE0\rOK");
+    run("ATDPN", "7");
+    run("ATSP00");
+    assert(src.saved == 0);
+    run("ATTP8");
+    run("ATDP", "ISO 15765-4 (CAN 11/250)");
+    run("ATMA", "CAN ERROR");
+    run("ATTPA6");
+    run("ATDPN", "A6");
+    run("ATCTM5");
+    run("ATST10");
+    assert(c.waitMs() == 320);
+    run("ATCTM1");
+    assert(c.waitMs() == 64);
+    run("ATSP5", "?");
+    run("ATSPA", "?");
+    run("ATFCSM1", "?");
+    run("ATFCSH7E1");
+    run("ATFCSD30010A");
+    run("ATFCSM1");
+    Frame f{};
+    assert(c.flowFrame(f, 0, true) && f.key.id == 0x7e1 && f.data[2] == 10);
+    assert(!c.flowFrame(f, 0, false));
+    run("ATFCSM2");
+    assert(c.flowFrame(f, 0, true) && f.key.id == 0x7e0 && f.data[1] == 1);
+    run("ATFCSM9");
+    assert(c.flowFrame(f, 0, false) && f.key.id == 0x7e1);
+    run("ATFCSMA");
+    assert(c.flowFrame(f, 0, false) && f.key.id == 0x7e0);
+    run("ATFCSM8");
+    assert(c.flowFrame(f, 0, false) && f.data[0] == 0x30 && f.data[1] == 0);
+    run("ATCFC0");
+    assert(!c.flowFrame(f, 0, true));
+    run("ATCFC1");
+    run("ATFCSM1");
+    run("ATFCSD001122");
+    assert(!c.flowFrame(f, 0, true));
+    run("ATFCSM0");
+    run("ATFCSMF", "?");
+    run("ATFCSD300000000000", "?");
+    run("ATSHXYZ", "?");
+    run("ATCRA1234", "?");
+    run("ATH1");
+    run("ATCAF0");
+    run("ATD1");
+    run("ATMA", nullptr);
+    elm.monitorFrame({{0x612, 0}, 0, 0, 0, 2, {0xab, 0xcd}});
+    assert(!strcmp(elm.output, "612 2 AB CD\r"));
+    elm.stopMonitor();
+    assert(!strcmp(elm.output, "STOPPED\r\r>"));
+    run("ATMR07", nullptr);
+    elm.monitorFrame({{0x612, 0}, 0, 0, 0, 1, {0}});
+    elm.monitorFrame({{0x712, 0}, 0, 0, 0, 1, {1}});
+    assert(!strcmp(elm.output, "712 1 01\r"));
+    elm.stopMonitor(true);
+    assert(!strcmp(elm.output, "BUFFER FULL\r\r>"));
+    run("ATMT10", nullptr);
+    elm.monitorFrame({{0x612, 0}, 0, 0, 0, 1, {0}});
+    elm.monitorFrame({{0x610, 0}, 0, 0, 0, 1, {2}});
+    assert(!strcmp(elm.output, "610 1 02\r"));
+    elm.stopMonitor();
+    src.passive = false;
+    run("ATCSM1");
+    run("ATMA", "CAN ERROR");
+    run("ATCSM0");
+    run("ATSP7");
+    run("ATMRF1", nullptr);
+    elm.monitorFrame({{0x18daf110, 0, true}, 0, 0, 0, 1, {3}});
+    assert(!strcmp(elm.output, "18 DA F1 10 1 03\r"));
+    elm.stopMonitor();
+
+    for (int proto : {6, 7, 8, 9}) {
+        for (int prefix : {0, 1}) {
+            Fake io;
+            ElmExchange x;
+            Elm session;
+            auto &o = session.settings;
+            o.select(proto, proto < 8 ? 500000 : 250000);
+            bool ext = proto % 2;
+            int ecu = ext ? 0x10 : 0;
+            o.variable = true;
+            if (prefix)
+                o.address = 0x04;
+            uint8_t q[] = {9, 2};
+            assert(x.begin(session, 1, q, 2, 9, 0, io));
+            auto req = io.sent.back();
+            assert(req.key.ext == ext && req.key.id == (ext ? 0x18db33f1 : 0x7df));
+            assert(req.len == 3 + prefix && req.data[prefix] == 2 && req.data[prefix + 1] == 9);
+            Key rx{ext ? 0x18daf110U : 0x7e8U, 1, ext};
+            assert(x.owns(rx));
+            Frame ff{rx, 5000, 0, 0, 8, {0x10, 0x0a, 0x49, 2, 1, 2, 3, 4}};
+            Frame cf{rx, 12000, 0, 0, 8, {0x21, 5, 6, 7, 8}};
+            if (prefix) {
+                memmove(ff.data + 1, ff.data, 7);
+                ff.data[0] = 0xf1;
+                cf.data[0] = 0xf1;
+                cf.data[1] = 0x21;
+                cf.data[2] = 4;
+                for (int i = 3; i < 7; ++i)
+                    cf.data[i] = i + 2;
+            }
+            x.receive(ff);
+            x.tick(5500, io);
+            auto fc = io.sent.back();
+            assert(io.sent.size() == 2 && fc.key.id == uint32_t(o.directedId(ecu)) &&
+                   fc.data[prefix] == 0x30);
+            if (prefix)
+                assert(fc.data[0] == 4);
+            x.receive(cf);
+            x.tick(201000, io);
+            assert(!x.active);
+            x.finish(session);
+            assert(session.responses == 1 && x.answers[0].bytes[9] == 8 && o.waitMs() == 40);
+            o.tx = o.directedId(ecu);
+            o.allowLong = true;
+            uint8_t multi[] = {1, 0, 0, 0, 0, 0, 5, 6};
+            assert(x.begin(session, 1, multi, 8, 10, 220000, io));
+            assert(io.sent.back().data[prefix] == 0x10);
+            Frame grant{rx, 240000, 0, 0, 8, {0x30, 0, 0}};
+            if (prefix) {
+                grant.data[0] = 0xf1;
+                grant.data[1] = 0x30;
+            }
+            x.receive(grant);
+            x.tick(241000, io);
+            assert(x.sent && io.sent.back().data[prefix] == 0x21 && io.sent.back().data[2 + 2 * prefix] == 6);
+            x.tick(300000, io);
+            assert(!x.active);
+        }
+    }
+    puts("CAN 6-9, header/filter/monitor commands, ISO-TP addressing, segmentation and flow control passed");
 }
 static void wireless() {
     using namespace gw::capture;
@@ -563,6 +844,7 @@ int main() {
     examples();
     emuBlack();
     carScanner();
+    elmCan();
     expiry();
     loadTest();
     puts("gateway tests passed");

@@ -22,12 +22,8 @@ TaskHandle_t dispatcher, worker;
 unsigned queuePeak = 0;
 struct External : Sink {
     Transport tp{*this};
-    // Temporary, disjoint from HTTP result history. Only one ELM worker issues queries.
-    struct Answer {
-        int len;
-        uint8_t bytes[MaxPdu];
-    } phone[8]{};
-    unsigned pending = 0;
+    ElmExchange phone;
+    bool owns(Key k) const { return tp.owns(k) || phone.owns(k); }
     struct Result {
         uint32_t cmd;
         Key rx;
@@ -38,15 +34,6 @@ struct External : Sink {
     unsigned index = 0;
     bool output(Frame &f) override { return device.transmit(f, Source::Api); }
     void diagnostic(Link &l, const char *error, int n) override {
-        if (l.ref == -1) {
-            unsigned i = l.rx.id - 0x7e8;
-            auto &a = phone[i];
-            a.len = error ? 0 : n;
-            if (a.len)
-                memcpy(a.bytes, l.buf, n);
-            pending &= ~(1u << i);
-            return;
-        }
         Result &r = results[index++ % 12];
         r.cmd = l.command;
         r.rx = l.rx;
@@ -82,6 +69,8 @@ void dispatch(void *) {
                     if (preview)
                         preview->gap(i);
                     external->tp.gap(i);
+                    if (external->phone.active && external->phone.bus == i)
+                        external->phone.failed = true;
                     discardThrough[i] = device.now();
                     device.log(Source::Active, "gap", i ? "CAN B" : "CAN A");
                 }
@@ -94,6 +83,7 @@ void dispatch(void *) {
                 device.log(Source::Active, "rx", "", &frame);
                 adapterRx(frame);
                 external->tp.receive(frame);
+                external->phone.receive(frame);
                 if (live)
                     live->receive(frame);
                 if (preview)
@@ -101,6 +91,8 @@ void dispatch(void *) {
             }
             if (now >= tick) {
                 external->tp.tick(now);
+                if (external->phone.active)
+                    external->phone.tick(now, device);
                 if (live)
                     live->tick(now);
                 if (preview)
@@ -201,47 +193,37 @@ void usb(void *) {
 }
 } // namespace
 void physicalQuery(Elm &elm, uint8_t bus, const uint8_t *request, int n, unsigned generation) {
-    auto &tp = external->tp;
-    auto &s = elm.settings;
-    const Key target{uint32_t(s.tx), bus, false};
-    auto cancel = [&]() {
-        for (auto &l : tp.links)
-            if (l.used && l.ref == -1)
-                l.used = false;
-        external->pending = 0;
-    };
-    auto busy = [&](Key k) { return tp.owns(k) || (live && live->owns(k)); };
-    const auto deadline = device.now() + Time(s.timeout) * 1000;
+    auto &phone = external->phone;
+    const auto &s = elm.settings;
+    const Key target{uint32_t(s.tx), bus, s.extended()};
+    auto busy = [](Key k) { return external->owns(k) || (live && live->owns(k)); };
+    uint32_t cmd;
     {
         Guard g(core);
-        if (!adapterAllowed(generation) || !device.enabled(bus) || cfg.bitrate[bus] != 500000 ||
-            busy(target) || n < 1 || n > 7)
+        if (!adapterAllowed(generation) || !device.enabled(bus) || int(cfg.bitrate[bus]) != s.rate() ||
+            busy(target)) {
+            elm.canError = true;
             return;
-        for (int i = 0; i < 8; i++) {
-            Key tx{uint32_t(0x7e0 + i), bus, false}, rx{uint32_t(0x7e8 + i), bus, false};
-            external->phone[i].len = 0;
-            if ((s.tx != 0x7df && target.id != tx.id) || (s.rx >= 0 && s.rx != int(rx.id)))
-                continue;
-            if (busy(rx) || busy(tx)) {
-                cancel();
-                return;
-            }
-            auto l = tp.add(rx, tx, -1);
-            if (!l) {
-                cancel();
-                return;
-            }
-            l->once = l->awaiting = true;
-            l->deadline = deadline;
-            external->pending |= 1u << i;
         }
-        if (!external->pending)
+        // Reserve response pairs before sending, including dynamically discovered 29-bit ECUs.
+        for (int ecu = 0; ecu < (s.extended() ? 256 : 8); ++ecu) {
+            if (s.tx != s.functionalId() && s.directedEcu() != ecu)
+                continue;
+            if (busy({uint32_t(s.directedId(ecu)), bus, s.extended()}) ||
+                busy({uint32_t(s.replyId(ecu)), bus, s.extended()})) {
+                elm.canError = true;
+                return;
+            }
+        }
+        if ((s.fcMode & 7) == 1 && busy({uint32_t(s.fcHeader), bus, s.extended()})) {
+            elm.canError = true;
             return;
-        Frame f{target, device.now(), ++nextCommand, 0, 8};
-        f.data[0] = n;
-        memcpy(f.data + 1, request, n);
-        if (!device.transmit(f, Source::Api)) {
-            cancel();
+        }
+        cmd = ++nextCommand;
+        trackElmTx(bus, cmd, s.confirm);
+        if (!phone.begin(elm, bus, request, n, cmd, device.now(), device)) {
+            trackElmTx(bus, 0, false);
+            elm.canError = true;
             return;
         }
     }
@@ -249,31 +231,29 @@ void physicalQuery(Elm &elm, uint8_t bus, const uint8_t *request, int n, unsigne
         vTaskDelay(1);
         Guard g(core);
         if (!adapterAllowed(generation) || !device.enabled(bus)) {
-            cancel();
-            return;
+            phone.active = false;
+            phone.failed = true;
         }
-        auto now = device.now();
-        bool receiving = false;
-        for (auto &l : tp.links)
-            if (l.used && l.ref == -1 && l.receiving)
-                receiving = true;
-        if (!external->pending || (now >= deadline && (!receiving || now >= deadline + 1000000))) {
-            cancel();
+        int state = elmTxState(bus, cmd);
+        if (s.confirm && (state < 0 || (state == 0 && device.now() > phone.hardStop))) {
+            phone.failed = true;
+            phone.active = false;
+        }
+        if (!phone.active && (!s.confirm || state != 0 || phone.failed)) {
+            trackElmTx(bus, 0, false);
             break;
         }
     }
-    // No responder links remain, so the dispatcher cannot modify the answers.
-    for (int i = 0; i < 8; i++) {
-        auto &a = external->phone[i];
-        if (a.len && (a.bytes[0] == request[0] + 0x40 ||
-                      (a.len >= 3 && a.bytes[0] == 0x7f && a.bytes[1] == request[0])))
-            elm.response(0x7e8 + i, a.bytes, a.len);
-    }
+    phone.finish(elm);
 }
 bool Device::reserved(Key k) const {
-    return external->tp.owns(k);
+    return external->owns(k);
 }
 void clearDiagnostics() {
+    if (external->phone.active) {
+        external->phone.active = false;
+        external->phone.failed = true;
+    }
     for (auto &l : external->tp.links)
         if (l.used)
             external->tp.finish(l, "cancelled");
@@ -358,6 +338,8 @@ cJSON *api(const char *action, cJSON *body, const char *&err) {
         err = msg;
         return nullptr;
     };
+    if (is("elm-log"))
+        return adapterLog(body, err);
     if (is("elm-sensors")) {
         extern const char sensors[] asm("_binary_emu_black_csv_start");
         return cJSON_CreateString(sensors);
@@ -455,10 +437,10 @@ cJSON *api(const char *action, cJSON *body, const char *&err) {
         f.data[0] = n;
         Guard g(core);
         auto &tp = external->tp;
-        auto taken = [&](Key k) { return k == target || tp.owns(k) || (live && live->owns(k)); };
+        auto taken = [&](Key k) { return k == target || external->owns(k) || (live && live->owns(k)); };
         if (!device.enabled(b))
             return error("bus offline or listen-only");
-        if (tp.owns(target) || (live && live->owns(target)))
+        if (external->owns(target) || (live && live->owns(target)))
             return error("functional ID already owned");
         Link *pairs[MaxLinks]{};
         auto abort = [&]() {
@@ -505,7 +487,7 @@ cJSON *api(const char *action, cJSON *body, const char *&err) {
         Guard g(core);
         if (!device.enabled(b))
             return error("bus offline or listen-only");
-        if ((live && live->owns(k)) || external->tp.owns(k))
+        if ((live && live->owns(k)) || external->owns(k))
             return error("ID already owned");
         uint32_t cmd = ++nextCommand;
         if (is("send")) {
@@ -520,7 +502,7 @@ cJSON *api(const char *action, cJSON *body, const char *&err) {
         } else {
             int id2 = val(body, "rx");
             Key rx{uint32_t(id2), uint8_t(b), flag(body, "rx_ext", id2 > 2047)};
-            if (!len || !rx.valid() || (live && live->owns(rx)))
+            if (!len || !rx.valid() || external->owns(rx) || (live && live->owns(rx)))
                 return error("invalid or owned response ID");
             auto l = external->tp.add(rx, k, 0);
             if (!l)

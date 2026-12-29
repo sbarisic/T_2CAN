@@ -53,11 +53,13 @@ struct Link {
     uint8_t buf[MaxPdu]{}, sn = 0, block = 0;
     int len = 0, pos = 0;
     Time deadline = 0, next = 0, sep = 0, timeout = 1000000;
+    // Optional first-response deadline after the final transmitted frame.
+    Time replyWait = 0, sentAt = 0, firstAt = 0;
     bool busy() const { return len || awaiting || fcPending; }
     void clear() {
         len = pos = 0;
         receiving = waitingFC = awaiting = fcPending = false;
-        deadline = 0;
+        deadline = replyWait = sentAt = firstAt = 0;
     }
 };
 struct Sink {

@@ -18,6 +18,10 @@ twai_frame_t twFrame{};
 Frame pending[2]{};
 Source owners[2]{};
 bool busy[2]{};
+struct Confirmation {
+    uint32_t cmd = 0;
+    int result = 0;
+} ack[2];
 std::atomic<int> done{};
 TaskHandle_t mcpTask;
 std::recursive_mutex hardware;
@@ -112,6 +116,8 @@ void complete(int b, bool ok) {
         status[b].tx++;
     else
         status[b].error++;
+    if (ack[b].cmd && owners[b] == Source::Api && ack[b].cmd == pending[b].command && ack[b].result >= 0)
+        ack[b].result = ok ? 1 : -1;
     captureTx(pending[b], ok);
     device.log(owners[b], ok ? "tx" : "failed", "", &pending[b]);
     busy[b] = false;
@@ -284,6 +290,29 @@ bool validRate(int b, int r) {
     return r == 1000000 || r == 500000 || r == 250000 || r == 125000 || r == 100000 || r == 50000 ||
            r == 33333 || (b == 0 && r == 20000);
 }
+bool canCounters(int b, int &tx, int &rx) {
+    Guard g(hardware);
+    if (b == 0) {
+        auto errors = status[0].error.load();
+        tx = (readReg(0x2d) & 0x20) ? 256 : readReg(0x1c);
+        rx = readReg(0x1d);
+        return errors == status[0].error.load();
+    }
+    twai_node_status_t st{};
+    if (!tw || twai_node_get_info(tw, &st, nullptr) != ESP_OK)
+        return false;
+    tx = st.state == TWAI_ERROR_BUS_OFF ? 256 : st.tx_error_count;
+    rx = st.rx_error_count;
+    return true;
+}
+void trackElmTx(int b, uint32_t command, bool confirm) {
+    Guard g(hardware);
+    ack[b] = {confirm ? command : 0U, 0};
+}
+int elmTxState(int b, uint32_t command) {
+    Guard g(hardware);
+    return ack[b].cmd == command ? ack[b].result : 1;
+}
 bool Device::transmit(const Frame &f, Source s) {
     if (!f.valid() || !enabled(f.key.bus) || s == Source::Preview || (gapMask.load() & (1U << f.key.bus)))
         return false;
@@ -291,6 +320,11 @@ bool Device::transmit(const Frame &f, Source s) {
     int b = f.key.bus;
     if (busy[b] || !enabled(b))
         return false;
+    if (ack[b].cmd && s == Source::Api && f.command == ack[b].cmd) {
+        if (ack[b].result < 0)
+            return false;
+        ack[b].result = 0;
+    }
     pending[b] = f;
     owners[b] = s;
     busy[b] = true;

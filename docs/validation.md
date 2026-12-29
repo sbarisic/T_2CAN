@@ -2,9 +2,33 @@
 
 **Scope** — development firmware on one isolated ESP32-S3 H784. No vehicle, ECU, dashboard, separate CAN peer or single-wire interface participated.
 
+## H784.1-2.6.0 CAN protocols and monitoring
+
+**Installed release** — `build/t2can.bin`, 1,440,512 bytes. SHA-256 `E37AF6664DF2D3B4E13133E73C61C2785A24C82A57091A42EE706DC6BF370EA3`. Build ID begins `3D45944AB3`.
+
+Pinned HTTPS OTA installed the new image in slot 1 and retained 2.5.0 in slot 0. Login, embedded web assets, the running project at revision 14, all three project hashes, persistent virtual mode on both radios and both 500 kbit/s listen-only controllers were verified after reboot.
+
+- [Device regression](../tests/elm_can.py) replayed the initial reset and the 114 captured checker probes over TCP. It verified protocol descriptions and numbers, virtual discovery replies for protocols 6–9, DLC, variable length, extended addressing, ID filtering and monitor entry and stop. A Windows BLE central checked 29-bit virtual replies, custom flow control setup and all three monitor commands. Both CAN transmit counts stayed unchanged.
+- The subsequent Android ELM327 Identifier scan returned 81 recognized and 33 unsupported, compared with 39 and 75 on 2.5.0. The independent TCP log contained the initial reset and all 114 probes in the same order. No CAN-specific probe (35) or shared CAN probe (27) returned `?`. Rejections comprised 19 other protocol probes, six J1939 probes and eight general adapter functions. This is a recognition test. For instance, `ATRV` returned `NO DATA` with no EMU stream.
+- Host tests used synthetic input for 11-bit and 29-bit responder IDs, multi-frame flow control, address prefixes, timing, filtering and monitor output. Chromium regression tests passed. No live ECU or second CAN controller supplied external traffic. Real arbitration, acknowledgment, 250 kbit/s signaling, segmented physical responses and monitor throughput remain unverified.
+
+To repeat the board test use `python tests/elm_can.py BOARD_IP --cert PATH_TO_PUBLIC_CERT` with Python and Bleak, native virtual V3 mode, both radios free, no other T2CAN-OBD advertiser nearby and both 500 kbit/s buses isolated in listen-only mode.
+
+## H784.1-2.5.0 ELM timing, long messages and communication log
+
+**Previous release** — `build/t2can.bin`, 1,429,856 bytes. SHA-256 `3A2145F908E6F99D7BB78F7F8B75E122AD2CEAA0372F8CE9CBF57DD38CC0C500`. Build ID begins `D51582F174`.
+
+The H784 installed the release over pinned HTTPS in slot 0. Slot 2 retained 2.4.1. Authentication, the embedded editor, project hashes, running revision 14, settings and persistent virtual ELM configuration matched after reboot. Both controllers remained ready and listen-only at 500 kbit/s.
+
+- The BLE client reconnected. A headless Chromium session opened the board's live log, paused the view, filtered by transport and command type, and exported 128 BLE exchanges. All four `ATAT1` and four `ATAL` entries in that sample recorded the intended state and successful local sends of `OK`. The client repeated initialization after `0100` queries. Successful notification submission does not establish app receipt or resolution of the original warning.
+- The [log test](../tests/elm_log.py) left the existing BLE client connected and used Wi-Fi for 11 controlled exchanges. It checked the raw requests, exact replies, timing modes, timeout ceiling, long/normal mode, an eight-byte virtual request with a 36-byte diagnostic reply, rejection after `ATNL`, defaults and authenticated log access. CAN transmit counts stayed unchanged.
+- Host tests covered adaptive timeout changes and recovery, ISO-TP flow control, separate reply and reassembly deadlines, virtual long replies and physical request restrictions. The simulated Chromium test exercised pagination, escaping, filters, pause, export, clear and narrow viewports. No physical ECU participated. Actual ECU timing, segmented CAN transfers and the phone's interpretation remain unverified.
+
+To repeat on an isolated board with both buses listen-only, enable native virtual mode with automatic startup or a temporary session and run `python tests/elm_log.py BOARD_IP --cert PATH_TO_PUBLIC_CERT` with Bleak installed. The test uses available transports, preserves adapter settings and leaves the trace available for inspection.
+
 ## H784.1-2.4.1 ELM327 over BLE and Wi-Fi
 
-**Installed release** — `build/t2can.bin`, 1,421,664 bytes. SHA-256 `395B650C1FD835E2D5895621914698A230E38160A48C60DFD699322FBE126A53`. Build ID begins `4BBF34E938`.
+**Previous release** — `build/t2can.bin`, 1,421,664 bytes. SHA-256 `395B650C1FD835E2D5895621914698A230E38160A48C60DFD699322FBE126A53`. Build ID begins `4BBF34E938`.
 
 The isolated H784 installed 2.4.1 in slot 2 over certificate-pinned HTTPS. The previous slot contains 2.4.0, which rejected the first BLE write on this Windows central. Version 2.4.1 also registers the connection when the central subscribes. After reboot, login, served editor bytes, settings, running revision 14 and all three saved project digests matched the pre-update checks.
 

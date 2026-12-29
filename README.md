@@ -2,7 +2,7 @@
 
 Turn a [LILYGO T-2CAN H784](https://wiki.lilygo.cc/products/industrial-series/t-2can/) into a dual-channel Classic CAN recorder and programmable gateway. Capture both buses over Wi-Fi, inspect frames in a browser, or run a Lua project on the ESP32-S3 to translate selected messages between buses. Saved projects start without waiting for Wi-Fi.
 
-**Firmware 2.4.1 · Bench release.** Both buses default to listen-only at 500 kbit/s. The firmware forwards nothing automatically. Full-load capture on two physical buses and vehicle-specific dashboard messages still need [qualification](docs/validation.md#remaining-qualification).
+**Firmware 2.6.0 · Bench release.** Both buses default to listen-only at 500 kbit/s. The firmware forwards nothing automatically. Full-load capture on two physical buses and vehicle-specific dashboard messages still need [qualification](docs/validation.md#remaining-qualification).
 
 [First installation](docs/updates.md#usb-installation) · [Wireless capture](docs/wireless.md) · [Lua and HTTPS API](docs/api.md) · [EMU Black channels](docs/emu-black.md) · [Bench results](docs/validation.md)
 
@@ -35,7 +35,9 @@ For a blank board, [build the firmware](#build-and-test-on-windows) and follow t
 
 In **Settings → Car Scanner · ELM327**, select **Virtual ECU · EMU Black**, match the channel, ECU version and base ID to your stream, then choose **Enable for 1 hour**. This mode works in listen-only. In Car Scanner, use the generic OBD-II profile and select Bluetooth LE device `T2CAN-OBD` or Wi-Fi at the board address on TCP port `35000`.
 
-The adapter is off by default. ELM clients connect without authentication. Use a trusted environment. See the [phone setup guide](docs/elm327.md) for additional gauges, Lua sensors, physical queries and startup options.
+Open **Settings → ELM communication log** to inspect the requests and responses, filter by transport or AT command, and save a JSON trace. Start the view before reconnecting the phone to capture initialization.
+
+[ELM CAN protocols 6–9](docs/elm327.md#can-protocols-and-monitoring) support 11-bit and 29-bit IDs at 250 or 500 kbit/s. The adapter is off by default. ELM clients connect without authentication and can monitor incoming frames on the selected bus, including in virtual mode. Use a trusted environment. See the [phone setup guide](docs/elm327.md) for additional gauges, Lua sensors, physical queries and startup options.
 
 ### Desktop capture
 

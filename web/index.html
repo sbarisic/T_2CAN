@@ -622,6 +622,38 @@
       .terminal pre {
         min-height: 90px;
       }
+      #elmRows {
+        margin-top: 12px;
+        max-height: 390px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #f7faff;
+      }
+      #elmRows:empty::before {
+        display: block;
+        content: "No matching commands yet";
+        color: var(--muted);
+        padding: 18px;
+      }
+      .exchange {
+        display: grid;
+        gap: 6px 16px;
+        padding: 10px 14px;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+        font: 13px/1.5 var(--mono);
+        overflow-wrap: anywhere;
+      }
+      .exchange + .exchange { border-top: 1px solid var(--line); }
+      .exchange:nth-child(even) { background: white; }
+      .exchange small { grid-column: 1 / -1; color: var(--muted); font: 12px/1.4 system-ui; }
+      .exchange b { color: var(--blue); }
+      .exchange b, .exchange span { white-space: pre-wrap; }
+      .exchange .error { color: var(--danger); }
+      #elmTools select { width: auto; }
+      @media (max-width: 650px) {
+        .exchange { grid-template-columns: minmax(0, 1fr); }
+      }
       #log:empty::before {
         content: "Waiting for events…";
         color: var(--muted);
@@ -1192,6 +1224,26 @@
             <small id="elmLive"></small><small class="bad" role="alert" id="elmError"></small>
           </div>
         </div>
+        <div class="box space" id="elmJournal">
+          <div class="bar">
+            <h2 class="grow">ELM communication log</h2>
+            <span class="tag live" id="elmFeed">Live</span>
+          </div>
+          <div class="bar space" id="elmTools">
+            <select id="elmFilter" aria-label="Transport">
+              <option value="">All connections</option>
+              <option value="BLE">Bluetooth LE</option>
+              <option value="TCP">Wi-Fi</option>
+            </select>
+            <label class="grow"><input type="checkbox" id="elmAt" /> AT commands only</label>
+            <button id="elmPause">Pause</button>
+            <button id="elmExport">Save JSON</button>
+            <button id="elmClear">Clear log</button>
+          </div>
+          <div id="elmRows" tabindex="0" aria-label="Latest ELM exchanges"></div>
+          <div class="space"><small id="elmCounts"></small></div>
+          <small>Newest first · Times since boot · Pause freezes this view. Saved replies may include vehicle data.</small>
+        </div>
         <div class="box space" id="firmwarePanel">
           <div class="bar">
             <h2 class="grow">Firmware</h2>
@@ -1488,7 +1540,7 @@
         $("elmHint").textContent =
           mode === "virtual"
             ? "Reads the broadcast stream. Works in listen-only mode."
-            : "Sends diagnostic requests on an active 500 kbit/s bus. Read services only.";
+            : "Sends diagnostic requests on an active 250 or 500 kbit/s bus. Read services only.";
       }
       for (const id of ["elmMode", "elmLua", "elmPersist"]) $(id).onchange = elmOptions;
       async function changeElm(enabled) {
@@ -1531,6 +1583,89 @@
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       });
+      let elmHistory = [], elmEpoch, elmCursor = 0, elmLost = 0, elmPaused = false, elmBusy = false;
+      const readable = (s) => JSON.stringify(s).slice(1, -1);
+      const requestText = (r) => String.fromCharCode(...(r.rxHex.match(/../g) || []).map((s) => parseInt(s, 16)));
+      function elmSelection() {
+        const radio = $("elmFilter").value;
+        return elmHistory.filter((r) =>
+          (!radio || r.transport === radio) && (!$("elmAt").checked || /^\s*a\s*t/i.test(requestText(r))));
+      }
+      function paintElmLog() {
+        const items = elmSelection(), fragment = document.createDocumentFragment();
+        for (const r of items.slice(-128).reverse()) {
+          const row = document.createElement("div"), meta = document.createElement("small"),
+            request = document.createElement("b"), reply = document.createElement("span");
+          row.className = "exchange";
+          meta.textContent = [
+            "#" + r.seq, (r.atUs / 1e6).toFixed(3) + " s", r.transport + " / " + r.session,
+            (r.elapsedUs / 1000).toFixed(2) + " ms", "AT" + r.adaptive,
+            r.waitMs + " ms limit", r.allowLong ? "AL" : "NL", r.sent ? "" : "Send failed"
+          ].filter(Boolean).join("  ·  ");
+          request.textContent = "IN   " + readable(requestText(r)) + (r.rxBytes * 2 > r.rxHex.length ? " …" : "");
+          reply.textContent = "OUT  " + readable(r.tx);
+          if (!r.sent || /(^|[\r\n])(\?|BUFFER FULL)[\r\n]/.test(r.tx)) reply.className = "error";
+          row.append(meta, request, reply);
+          fragment.append(row);
+        }
+        $("elmRows").replaceChildren(fragment);
+        $("elmCounts").textContent = Math.min(128, items.length) + " shown · " + items.length +
+          " in export · " + elmLost + " missed before download";
+        $("elmExport").disabled = !items.length;
+      }
+      async function readElmLog(clear = false) {
+        if (elmBusy || !token || updating || (!clear && (elmPaused || $("settings").hidden || document.hidden))) return;
+        elmBusy = true;
+        $("elmClear").disabled = true;
+        try {
+          let changed = false;
+          for (let page = 0; page < 3; page++) {
+            const data = await api("elm-log", { cursor: elmCursor, epoch: elmEpoch, clear: clear && !page });
+            if (elmPaused && !clear) break;
+            if (data.epoch !== elmEpoch) {
+              elmHistory = [];
+              elmLost = 0;
+              elmEpoch = data.epoch;
+              changed = true;
+            }
+            elmLost += data.lost;
+            elmCursor = data.cursor;
+            if (data.rows.length || data.lost) {
+              elmHistory = elmHistory.concat(data.rows).slice(-1024);
+              changed = true;
+            }
+            if (data.cursor >= data.head || clear) break;
+          }
+          if (changed) paintElmLog();
+          $("elmFeed").textContent = elmPaused ? "Paused" : "Live";
+        } catch (e) {
+          $("elmFeed").textContent = "Unavailable";
+          $("elmCounts").textContent = e.message;
+        } finally {
+          elmBusy = false;
+          $("elmClear").disabled = false;
+        }
+      }
+      $("elmFilter").onchange = $("elmAt").onchange = paintElmLog;
+      action("elmPause", () => {
+        elmPaused = !elmPaused;
+        $("elmPause").textContent = elmPaused ? "Resume" : "Pause";
+        $("elmFeed").textContent = elmPaused ? "Paused" : "Live";
+        $("elmFeed").className = elmPaused ? "tag caution" : "tag live";
+        if (!elmPaused) readElmLog();
+      });
+      action("elmClear", () => {
+        if (confirm("Clear all ELM exchanges on the gateway and in this view?")) return readElmLog(true);
+      });
+      action("elmExport", () => {
+        const a = document.createElement("a");
+        a.download = "elm-" + Date.now() + ".json";
+        const rows = elmSelection().map((r) => ({ ...r, rx: requestText(r) }));
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" }));
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+      setInterval(readElmLog, 1200);
       function show(name) {
         for (const b of document.querySelectorAll("nav button")) {
           const on = b.dataset.tab === name;
@@ -1538,6 +1673,7 @@
           b.setAttribute("aria-pressed", String(on));
           $(b.dataset.tab).hidden = !on;
         }
+        if (name === "settings") readElmLog();
       }
       for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(b.dataset.tab);
       let recorder = null,

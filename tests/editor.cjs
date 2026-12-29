@@ -37,6 +37,11 @@ const { chromium } = require("playwright"),
       },
     };
     const saved = [];
+    let logEpoch = 5, history = ["ATAT1\r", "ATAL\r", "<img src=x>\r"].map((rx, i) => ({
+      seq: i + 1, session: i < 2 ? 1 : 2, atUs: 135500 + i * 12000, elapsedUs: 680 + i * 20,
+      transport: i < 2 ? "BLE" : "TCP", waitMs: 200, adaptive: 1, allowLong: i === 1,
+      rxHex: Buffer.from(rx).toString("hex"), rxBytes: rx.length, tx: i < 2 ? "OK\r\r>" : "?\r\r>", sent: true
+    }));
     await page.route("**/*", (r) => {
       const url = new URL(r.request().url()),
         action = url.pathname.split("/").pop();
@@ -46,6 +51,13 @@ const { chromium } = require("playwright"),
           contentType: "text/html; charset=utf-8",
           body: fs.readFileSync("web/index.html"),
         });
+      if (action === "elm-log") {
+        const b = r.request().postDataJSON();
+        if (b.clear) { history = []; logEpoch++; }
+        const start = b.epoch === logEpoch ? b.cursor : 0;
+        const rows = history.slice(start, start + 2);
+        return r.fulfill({ json: { epoch: logEpoch, cursor: start + rows.length, head: history.length, lost: 0, rows } });
+      }
       if (action === "elm") {
         Object.assign(state.elm, r.request().postDataJSON(), { remaining: 3600 });
         return r.fulfill({ json: state.elm });
@@ -139,6 +151,25 @@ const { chromium } = require("playwright"),
     }
     await page.setViewportSize({ width: 1380, height: 940 });
     await page.click("[data-tab=settings]");
+    await page.waitForFunction(() => document.querySelectorAll(".exchange").length === 3);
+    assert.equal(await page.locator("#elmRows img").count(), 0);
+    assert.match(await page.textContent("#elmRows"), /ATAL\\r/);
+    await page.click("#elmPause");
+    assert.equal(await page.textContent("#elmFeed"), "Paused");
+    await page.selectOption("#elmFilter", "TCP");
+    assert.equal(await page.locator(".exchange").count(), 1);
+    await page.selectOption("#elmFilter", "");
+    await page.check("#elmAt");
+    assert.equal(await page.locator(".exchange").count(), 2);
+    const [exchanges] = await Promise.all([page.waitForEvent("download"), page.click("#elmExport")]);
+    const journal = JSON.parse(fs.readFileSync(await exchanges.path(), "utf8"));
+    assert.deepEqual(journal.map((r) => r.rx), ["ATAT1\r", "ATAL\r"]);
+    assert.equal(journal[1].tx, "OK\r\r>");
+    if (process.env.SCREENSHOTS) await page.locator("#elmJournal").screenshot({ path: "logs/elm-log.png" });
+    page.once("dialog", dialog => dialog.accept());
+    await page.click("#elmClear");
+    await page.waitForFunction(() => !document.querySelector(".exchange"));
+    await page.click("#elmPause");
     await page.selectOption("#elmMode", "hybrid");
     assert.ok(await page.isDisabled("#elmPersist"));
     await page.selectOption("#elmMode", "virtual");

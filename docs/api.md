@@ -57,6 +57,7 @@ For [initial setup, firmware status, binary uploads and rollback](updates.md), u
 | --- | --- |
 | `logout` / `password` | End current session or set `password` of 12–128 bytes, ending all sessions. |
 | `elm` | Apply [Car Scanner settings](elm327.md#management-api) or disable with `{"enabled":false}`. Reconfiguring closes both ELM sessions. |
+| `elm-log` | Read [ELM communication history](elm327.md#communication-log) using `{}`, then send the returned `epoch` and `cursor` to continue. `{"clear":true}` clears both radios' history. |
 | `elm-sensors` | Returns the native EMU Black sensor CSV as a JSON string. |
 | `status` | Returns uptime, project metadata, VM counters, heap and stack statistics, configuration and `buses` in A, B order. Check `ready` after a restart. |
 | `settings` | Partial configuration. `rateA,rateB` in bit/s, booleans `listenA,listenB,external`, `ssid,pass` and recovery fields. A successful write reboots. Omit pass to retain it for the same SSID. Empty SSID selects AP only. |
